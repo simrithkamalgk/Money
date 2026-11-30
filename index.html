@@ -220,7 +220,9 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 .vwrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0 4px}
 .mic{width:76px;height:76px;border-radius:50%;background:var(--card);color:var(--sub);display:flex;align-items:center;justify-content:center;position:relative}
 .mic svg{width:30px;height:30px}
-.mic.on{background:var(--acc);color:var(--accInk)}
+.mic.on{background:var(--acc);color:var(--accInk);transform:scale(calc(1 + var(--lvl,0) * .18));transition:transform .08s}
+.mic.busy{background:var(--card2);color:var(--sub)}
+.via{color:var(--faint);font-size:12px}
 .mic.on::after{content:"";position:absolute;inset:-8px;border-radius:50%;border:2px solid var(--acc);opacity:.5;animation:ring 1.4s ease-out infinite}
 @keyframes ring{from{transform:scale(.9);opacity:.6}to{transform:scale(1.2);opacity:0}}
 .vstate{font-size:14px;color:var(--sub);text-align:center;min-height:20px}
@@ -237,7 +239,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -704,8 +706,8 @@ function closeSheet(instant, v) {
 }
 function done() { if (curSheet === 'add') LS.set('md_draft', null); else if (curSheet) { const d = LS.get('md_drafts', {}); delete d[curSheet]; LS.set('md_drafts', d); } closeSheet(); }
 function dismiss(instant, v) {
-  if (rec) { try { rec.abort(); } catch (e) {} rec = null; }
-  if (curSheet === 'add' && F && !F.id) { readForm(); const dr = Object.assign({}, F); delete dr.heard; delete dr.missing; LS.set('md_draft', (F.amt || F.note) ? dr : null); }
+  stopAll();
+  if (curSheet === 'add' && F && !F.id) { readForm(); const dr = Object.assign({}, F); delete dr.heard; delete dr.missing; delete dr.via; LS.set('md_draft', (F.amt || F.note) ? dr : null); }
   else if (curSheet && curSheet !== 'add' && curSheet !== 'edit' && curSheet !== 'settings') {
     const vals = {}; $('sheetBox').querySelectorAll('input[id]').forEach(e => { if (e.value !== '' && e.value !== e.defaultValue) vals[e.id] = e.value; });
     const d = LS.get('md_drafts', {}); if (Object.keys(vals).length) d[curSheet] = vals; else delete d[curSheet]; LS.set('md_drafts', d);
@@ -763,7 +765,7 @@ function formSheet() {
   if (F.mode && modes.indexOf(F.mode) < 0) F.mode = defaultMode(F.type);
   const dateIsOther = F.date !== todayKey() && F.date !== yKey();
   sheet((F.id ? '<h2>Edit entry</h2>' : '<div class="hrow"><h2>Add</h2><button class="speak" onclick="MD.voice()">' + ic('mic') + 'Speak</button></div>') +
-    (F.heard && !F.id ? '<div class="heard">Heard <b>“' + esc(F.heard) + '”</b>' + (F.missing ? '. ' + esc(F.missing) : '. Check it and save.') + '</div>' : '') +
+    (F.heard && !F.id ? '<div class="heard">Heard <b>“' + esc(F.heard) + '”</b>' + (F.missing ? '. ' + esc(F.missing) : '. Check it and save.') + (F.via ? ' <span class="via">· Gemini</span>' : '') + '</div>' : '') +
     (F.restored && !F.id ? '<div class="draft"><span>Picked up where you left off</span><button onclick="MD.forget()">Start over</button></div>' : '') +
     '<div class="seg">' + TYPES.map(t => '<button class="' + (F.type === t[0] ? 'on' : '') + '" onclick="MD.fset(\'type\',\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div>' +
     '<div class="amt"><span>₹</span><input id="fAmt" inputmode="decimal" placeholder="0" value="' + esc(F.amt) + '" oninput="MD.famt(this.value)" autocomplete="off"></div>' +
@@ -831,43 +833,144 @@ function repeat(id) { const t = D.txns.find(x => x.id === id); if (t) add({ type
    time you spoke; you check it and tap Save. If the phone's speech service isn't available
    here, the keyboard's own dictation works in the same box. */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, vAt = null;
+let rec = null, vAt = null, recr = null, gem = LS.get('md_gem', null);   // gem: true = Gemini works, false = not set up in the sheet
+const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+const useGemini = () => canRecord() && navigator.onLine && gem !== false && cfg;
 function voice() {
-  if (rec) { try { rec.abort(); } catch (e) {} rec = null; }
+  stopAll();
   vAt = new Date().toISOString();
   sheet('<h2>Say it</h2><div class="vwrap"><button class="mic" id="vMic" onclick="MD.vtoggle()" aria-label="Listen">' + ic('mic') + '</button><div class="vstate" id="vState"></div></div>' +
     '<input class="f mt" id="vText" placeholder="e.g. 450 groceries" autocomplete="off" enterkeyhint="go" onkeydown="if(event.key===\'Enter\')MD.vgo()">' +
     '<div class="small mt">Amount and what it was for. Add "card", "cash" or "yesterday" if needed. Try: “Swiggy 320”, “salary 45000”, “saved 3000 to emergency fund”, “paid HDFC old EMI”.</div>' +
     '<div class="sbtn"><button class="btn pri" onclick="MD.vgo()">Continue</button></div>', 'voice');
-  if (SR) listen(); else dictateHint();
+  if (useGemini()) record(); else if (SR) listen(); else dictateHint();
 }
-function dictateHint() { const s = $('vState'); if (s) s.textContent = 'Tap the 🎙 on your keyboard and speak'; const i = $('vText'); if (i) i.focus(); }
-function listen() {
-  const st = $('vState'), mic = $('vMic'), box = $('vText');
+const vstate = (t, cls) => { const s = $('vState'); if (s) s.innerHTML = t; const m = $('vMic'); if (m) { m.classList.toggle('on', cls === 'on'); m.classList.toggle('busy', cls === 'busy'); if (cls !== 'on') m.style.removeProperty('--lvl'); } };
+function dictateHint() { vstate('Tap the 🎙 on your keyboard and speak'); const i = $('vText'); if (i) i.focus(); }
+function stopAll() {
+  if (rec) { try { rec.abort(); } catch (e) {} rec = null; }
+  if (recr) { recr.cancel = true; try { if (recr.mr.state !== 'inactive') recr.mr.stop(); } catch (e) {} cleanRec(); }
+}
+function cleanRec() { if (!recr) return; cancelAnimationFrame(recr.raf); try { recr.stream.getTracks().forEach(t => t.stop()); } catch (e) {} try { recr.ac && recr.ac.close(); } catch (e) {} }
+/* record with the phone's mic, stop by itself after a pause, then let Gemini listen */
+async function record() {
+  vstate('Starting the mic…', 'busy');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }); }
+  catch (e) { vstate('Mic access is off for this app. ' + (SR ? '' : 'Use the 🎙 on your keyboard.')); if (SR) listen(); else dictateHint(); return; }
+  if (curSheet !== 'voice') { stream.getTracks().forEach(t => t.stop()); return; }
+  const mr = new MediaRecorder(stream), chunks = [];
+  recr = { mr: mr, stream: stream, cancel: false, raf: 0 };
+  const me = recr;
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = () => { cleanRec(); if (recr === me) recr = null; if (!me.cancel) understand(new Blob(chunks, { type: mr.mimeType || 'audio/mp4' })); };
+  mr.start();
+  vstate('Listening… say the amount and what it was for', 'on');
+  try {   /* level meter + stop after ~1.3 s of quiet once you have spoken (max 12 s) */
+    const AC = window.AudioContext || window.webkitAudioContext, ac = new AC(), an = ac.createAnalyser(); an.fftSize = 1024;
+    ac.createMediaStreamSource(stream).connect(an); me.ac = ac;
+    const buf = new Float32Array(an.fftSize), t0 = performance.now(); let spoke = false, loud = t0, floor = 0.01;
+    const tick = () => {
+      if (me.cancel || mr.state === 'inactive') return;
+      an.getFloatTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length), now = performance.now();
+      if (now - t0 < 400) floor = Math.max(floor, rms * 1.5);
+      if (rms > Math.max(0.02, floor * 2)) { spoke = true; loud = now; }
+      const m = $('vMic'); if (m) m.style.setProperty('--lvl', Math.min(1, rms * 12).toFixed(2));
+      if ((spoke && now - loud > 1300) || now - t0 > 12000) { try { mr.stop(); } catch (e) {} return; }
+      me.raf = requestAnimationFrame(tick);
+    };
+    me.raf = requestAnimationFrame(tick);
+  } catch (e) { setTimeout(() => { if (mr.state !== 'inactive') try { mr.stop(); } catch (e2) {} }, 8000); }
+}
+async function understand(blob) {
+  if (curSheet !== 'voice') return;
+  if (!blob || blob.size < 800) { vstate('Didn\'t catch that. Tap the mic and try again.'); return; }
+  vstate('<span class="spin"></span>&nbsp; Understanding…', 'busy');
   try {
-    rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-  } catch (e) { rec = null; dictateHint(); return; }
+    const wav = await toWav16k(blob);
+    const j = await api({ action: 'voice', audio: wav, mime: 'audio/wav', today: todayKey() }, 45000);
+    gem = true; LS.set('md_gem', true);
+    if (curSheet !== 'voice') return;
+    if (!j.transcript && !(j.entry && j.entry.amount)) { vstate('Didn\'t catch that. Tap the mic and try again.'); return; }
+    fillFrom(j.entry || {}, j.transcript || '', j.model);
+  } catch (e) {
+    const msg = String(e.message || e);
+    if (/NO_GEMINI_KEY/.test(msg)) { gem = false; LS.set('md_gem', false); vstate('Gemini isn\'t set up in the sheet yet, so the phone is listening instead.'); if (SR) listen(); else dictateHint(); return; }
+    if (/Unknown action/.test(msg)) { gem = false; LS.set('md_gem', false); vstate('Update the sheet code to 1.3.0 for Gemini. Using the phone\'s voice for now.'); if (SR) listen(); else dictateHint(); return; }
+    vstate(esc(e.name === 'AbortError' ? 'Gemini took too long.' : msg) + ' Tap the mic to try again, or type it.');
+  }
+}
+/* any recording → 16 kHz mono WAV, small and a format Gemini always accepts */
+async function toWav16k(blob) {
+  const AC = window.AudioContext || window.webkitAudioContext, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const ac = new AC(), raw = await blob.arrayBuffer();
+  const audio = await new Promise((ok, no) => { const p = ac.decodeAudioData(raw, ok, no); if (p && p.then) p.then(ok, no); });
+  try { ac.close(); } catch (e) {}
+  const rate = 16000, len = Math.max(1, Math.ceil(audio.duration * rate)), oac = new OAC(1, len, rate), src = oac.createBufferSource();
+  src.buffer = audio; src.connect(oac.destination); src.start(0);
+  const out = await oac.startRendering(), pcm = out.getChannelData(0);
+  const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7FFF, true); }
+  const bytes = new Uint8Array(buf); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+/* the phone's own speech service (fallback when Gemini isn't available) */
+function listen() {
+  const box = $('vText');
+  try { rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; }
+  catch (e) { rec = null; dictateHint(); return; }
   let finalText = '';
-  rec.onstart = () => { if (mic) mic.classList.add('on'); if (st) st.textContent = 'Listening…'; };
+  rec.onstart = () => vstate('Listening…', 'on');
   rec.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) { t += ev.results[i][0].transcript; if (ev.results[i].isFinal) finalText = t; } if (box) box.value = t; };
-  rec.onerror = ev => { rec = null; if (mic) mic.classList.remove('on');
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { if (st) st.textContent = 'Voice is blocked here. Use the 🎙 on your keyboard instead.'; if (box) box.focus(); }
-    else if (ev.error === 'no-speech') { if (st) st.textContent = 'Didn\'t hear anything. Tap the mic to try again.'; }
-    else if (st) st.textContent = 'Couldn\'t listen (' + ev.error + '). Type it or use the keyboard mic.'; };
-  rec.onend = () => { if (mic) mic.classList.remove('on'); const done = rec; rec = null;
+  rec.onerror = ev => { rec = null;
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { vstate('Voice is blocked here. Use the 🎙 on your keyboard instead.'); if (box) box.focus(); }
+    else if (ev.error === 'no-speech') vstate('Didn\'t hear anything. Tap the mic to try again.');
+    else vstate('Couldn\'t listen (' + esc(ev.error) + '). Type it or use the keyboard mic.'); };
+  rec.onend = () => { const done = rec; rec = null; vstate($('vState') ? $('vState').innerHTML : '');
     const t = (finalText || (box && box.value) || '').trim();
-    if (done && t && curSheet === 'voice') vgo(); else if (done && st && !t) st.textContent = 'Tap the mic and say the amount and what it was for'; };
+    if (done && t && curSheet === 'voice') vgo(); else if (done && !t) vstate('Tap the mic and say the amount and what it was for'); };
   try { rec.start(); } catch (e) { rec = null; dictateHint(); }
 }
-function vtoggle() { if (rec) { try { rec.stop(); } catch (e) {} } else if (SR) listen(); else dictateHint(); }
-function vgo() {
+function vtoggle() {
+  if (recr) { try { if (recr.mr.state !== 'inactive') recr.mr.stop(); } catch (e) {} return; }
+  if (rec) { try { rec.stop(); } catch (e) {} return; }
+  if (useGemini()) record(); else if (SR) listen(); else dictateHint();
+}
+/* typed or dictated words: understood on the phone; Gemini helps when the phone misses the amount or category */
+async function vgo() {
   const t = val('vText'); if (!t) { toast('Say or type the amount and what it was for', true); return; }
-  if (rec) { try { rec.abort(); } catch (e) {} rec = null; }
+  stopAll();
   const p = parseSpeech(t);
+  if ((!p.amount || !p.cat) && navigator.onLine && gem !== false && cfg) {
+    vstate('<span class="spin"></span>&nbsp; Understanding…', 'busy');
+    try { const j = await api({ action: 'voice', text: t, today: todayKey() }, 30000); gem = true; LS.set('md_gem', true); if (curSheet === 'voice') { fillFrom(j.entry || {}, t, j.model); return; } }
+    catch (e) { if (/NO_GEMINI_KEY|Unknown action/.test(String(e.message))) { gem = false; LS.set('md_gem', false); } }
+    if (curSheet !== 'voice') return;
+  }
+  openHeard(p, t, '');
+}
+/* check Gemini's answer against this sheet's own lists before showing it */
+function fillFrom(e, heard, model) {
+  const type = TYPES.some(x => x[0] === e.type) ? e.type : 'Expense';
+  const p = { type: type, amount: Math.round(n0(e.amount) * 100) / 100, cat: '', mode: '', date: todayKey(), note: String(e.note || '').slice(0, 40) };
+  const opts = type === 'Expense' ? D.budget.map(b => b.cat) : type === 'Income' ? D.lists.income : type === 'Savings' ? D.lists.savings : type === 'EMI' ? loansNow().filter(l => l.leftNow > 0).map(l => l.name) : D.cards.map(c => c.name);
+  const c = String(e.category || '').replace(/\s*\(.*\)\s*$/, '').trim();
+  p.cat = opts.find(o => o === c) || opts.find(o => o.toLowerCase() === c.toLowerCase()) || '';
+  if (type === 'EMI' && p.cat && !p.amount) { const l = D.loans.find(x => x.name === p.cat); if (l) p.amount = n0(l.emi); }
+  if (e.mode && (D.lists.modes || []).indexOf(e.mode) >= 0 && MODE_RULE[type](e.mode)) p.mode = e.mode;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') && e.date <= todayKey() && e.date >= addDays(todayKey(), -60)) p.date = e.date;
+  openHeard(p, heard, model);
+}
+function openHeard(p, heard, model) {
   closeSheet(true);
   const miss = !p.amount ? 'Couldn\'t catch the amount.' : !p.cat ? 'Pick the ' + PICK_LABEL[p.type].toLowerCase() + '.' : '';
   moreCats = false;
-  F = { id: null, type: p.type, amt: p.amount ? String(p.amount) : '', cat: p.cat || '', mode: p.mode || defaultMode(p.type), date: p.date, note: p.note, heard: t, missing: miss, at: vAt };
+  F = { id: null, type: p.type, amt: p.amount ? String(p.amount) : '', cat: p.cat || '', mode: p.mode || defaultMode(p.type), date: p.date, note: p.note || '', heard: heard, missing: miss, via: model || '', at: vAt };
   formSheet();
 }
 /* words to numbers: "two thousand five hundred" → 2500, "fifteen hundred" → 1500 */
@@ -1051,7 +1154,7 @@ function settings() {
       '<div><div class="f-l">Wants cap (%)</div>' + numIn('sWant', Math.round(n0(S.wantsCap) * 100), '25') + '</div>' +
       '<div><div class="f-l">Emergency fund (months)</div>' + numIn('sEf', S.efMonths, '6') + '</div></div>' +
     (canEdit ? '<button class="btn mt" onclick="MD.saveSettings()">Save</button>' : '<div class="hint">Update the sheet code to 1.1.0 to change these here.</div>');
-  const about = '<div class="small" style="margin-bottom:10px">App ' + VERSION + ' · sheet code ' + esc(D.version || '?') + '</div>' +
+  const about = '<div class="small" style="margin-bottom:10px">App ' + VERSION + ' · sheet code ' + esc(D.version || '?') + '<br>Voice: ' + (gem === true ? 'Gemini' : gem === false ? 'on the phone (add GEMINI_KEY in Apps Script to use Gemini) <button class="link" onclick="MD.retryGem()">Retry</button>' : 'Gemini when set up, otherwise the phone') + '</div>' +
     '<div class="btns"><button class="btn" onclick="MD.reloadApp()">Reload</button><button class="btn" style="color:var(--bad)" onclick="MD.disconnect()">Disconnect</button></div>';
   sheet('<h2>Settings</h2><div class="card tight">' +
     '<div class="row"><div class="t"><b>Look</b></div><div class="seg mini" id="segT">' + [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(t => '<button class="' + (m === t[0] ? 'on' : '') + '" onclick="MD.setTheme(\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div></div>' +
@@ -1201,7 +1304,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { voice, vgo, vtoggle, nq: el => nextQuote(el), tab, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, nq: el => nextQuote(el), tab, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
   settings, saveSettings, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);

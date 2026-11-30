@@ -6,10 +6,13 @@
  *   1. Run setupApp once (approve access). The Execution log shows your APP KEY.
  *   2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
  *   3. Paste the /exec URL and the app key into the phone app.
+ * Voice with Gemini (optional): Project Settings (gear) > Script Properties > Add property
+ *   GEMINI_KEY = your Gemini API key (the free one from aistudio.google.com; never turn on billing).
+ *   Optional GEMINI_MODEL to force a model. Run testGemini once to check it works.
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.2.0';
+const CODE_VERSION = '1.3.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -71,6 +74,7 @@ function doPost(e) {
         SpreadsheetApp.flush();
         return out_(Object.assign({ ok: true, results: results }, data_()));
       }
+      case 'voice': return out_(Object.assign({ ok: true }, voice_(b)));
       case 'add': { // one-step logging, e.g. from an iOS Shortcut: {key, action:'add', amount, category, mode?, type?, note?, date?}
         const op = { action: 'addTxn', cid: 't' + uid_(), date: b.date, type: b.type || 'Expense', category: b.category, amount: b.amount, mode: b.mode || 'UPI', note: b.note || 'Shortcut' };
         withLock_(() => apply_(op));
@@ -233,6 +237,66 @@ function data_() {
 
   return { version: CODE_VERSION, today: fd(now), sheetUrl: SpreadsheetApp.getActive().getUrl(), settings, lists, budget, loans, cards, assets, log, txns, months, since: cutKey };
 }
+
+/* ======================= voice with Gemini =======================
+   The phone records a short WAV; Gemini hears it and fills one entry using this sheet's own
+   categories, loans, cards and payment methods. The key stays here in Script Properties. */
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'];
+function voice_(b) {
+  const props = PropertiesService.getScriptProperties(), key = props.getProperty('GEMINI_KEY');
+  if (!key) throw new Error('NO_GEMINI_KEY: add GEMINI_KEY in Apps Script > Project Settings > Script Properties');
+  if (!b.audio && !b.text) throw new Error('Nothing to understand');
+  const zone = tz_(), today = /^\d{4}-\d{2}-\d{2}$/.test(b.today || '') ? b.today : Utilities.formatDate(new Date(), zone, 'yyyy-MM-dd');
+  const num = x => Number(x) || 0;
+  const lists = {
+    Expense: rows_(S.budget, 2).map(r => String(r[0]) + ' (' + r[1] + ')'),
+    Income: list_('H'), Savings: list_('J'),
+    EMI: rows_(S.loans, 9).filter(r => num(r[8]) > 0).map(r => String(r[0]) + ' (EMI ' + num(r[4]) + ')'),
+    'Card Payment': rows_(S.card, 1).map(r => String(r[0]))
+  };
+  const modes = list_('F');
+  const prompt = [
+    'You turn one short spoken note about money into one entry for an Indian personal finance tracker.',
+    'Today is ' + today + ' (India time). Amounts are Indian rupees. The speaker uses Indian English and may mix in Indian-language words.',
+    'type: Expense = spending; Income = money received (salary, bonus, refund, cashback, interest); Savings = money put into savings or investments;',
+    'EMI = a loan instalment; Card Payment = paying the credit card bill (not new spending).',
+    'amount: a number in rupees ("1.5k" = 1500, "two thousand five hundred" = 2500, "1 lakh" = 100000). If no amount is said: for EMI use that loan\'s EMI, otherwise 0.',
+    'category: copy exactly one name from the list for the chosen type (without the part in brackets), or "" if none clearly fits. Map shops and apps sensibly',
+    '(Swiggy/Zomato/restaurant -> food; petrol/Uber/Ola -> transport; DMart/BigBasket/milk -> groceries; Jio/Airtel/electricity -> bills).',
+    'mode: exactly one of ' + JSON.stringify(modes) + ' if they said how they paid ("card" = Credit Card, GPay/PhonePe/Paytm = UPI), else "".',
+    'Never use Credit Card for Income, EMI or Card Payment, and never Cash for EMI or Card Payment.',
+    'date: YYYY-MM-DD. Today unless they say otherwise ("yesterday", a weekday, a date). Never after today.',
+    'note: 1 to 4 words naming the shop or item (e.g. "Swiggy dinner"), or "".',
+    'transcript: exactly what was said.',
+    'Lists by type: ' + JSON.stringify(lists)
+  ].join('\n');
+  const parts = [{ text: prompt }];
+  if (b.audio) parts.push({ inline_data: { mime_type: b.mime || 'audio/wav', data: b.audio } });
+  else parts.push({ text: 'What was said: ' + String(b.text).slice(0, 300) });
+  const schema = { type: 'OBJECT', properties: {
+    transcript: { type: 'STRING' }, type: { type: 'STRING', enum: ['Expense', 'Income', 'Savings', 'EMI', 'Card Payment'] },
+    amount: { type: 'NUMBER' }, category: { type: 'STRING' }, mode: { type: 'STRING' }, date: { type: 'STRING' }, note: { type: 'STRING' } },
+    required: ['transcript', 'type', 'amount', 'category', 'mode', 'date', 'note'] };
+  const body = JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } });
+  const forced = props.getProperty('GEMINI_MODEL'), models = forced ? [forced].concat(GEMINI_MODELS) : GEMINI_MODELS;
+  const t0 = Date.now(); let lastErr = '';
+  for (const m of models) {
+    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', {
+      method: 'post', contentType: 'application/json', payload: body, muteHttpExceptions: true, headers: { 'x-goog-api-key': key } });
+    const code = res.getResponseCode(), txt = res.getContentText();
+    if (code === 404 || (code === 400 && /not found|not supported/i.test(txt))) { lastErr = m + ' unavailable'; continue; }
+    if (code === 429) throw new Error('Gemini\'s free limit is used up for now. Try again in a minute.');
+    if (code === 400 && /API key/i.test(txt)) throw new Error('The GEMINI_KEY in Script Properties is not valid.');
+    if (code !== 200) { lastErr = 'Gemini error ' + code; continue; }
+    const j = JSON.parse(txt), p = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+    const out = JSON.parse((p.find(x => x.text) || {}).text || '{}');
+    return { transcript: out.transcript || '', entry: { type: out.type, amount: out.amount, category: out.category, mode: out.mode, date: out.date, note: out.note },
+      model: m, secs: Math.round((Date.now() - t0) / 100) / 10 };
+  }
+  throw new Error('Gemini did not answer (' + lastErr + ')');
+}
+/** Run from the editor after adding GEMINI_KEY: shows what Gemini makes of a sentence. */
+function testGemini() { Logger.log(JSON.stringify(voice_({ text: 'spent 320 on swiggy using card yesterday' }))); }
 
 /* ======================= helpers ======================= */
 function shortcutMsg_(op) {
