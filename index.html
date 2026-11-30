@@ -277,7 +277,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -517,24 +517,46 @@ function shell() {
     '<div id="vbub">' + ic('mic') + '</div><div id="vlock">' + ic('lock') + ic('up', 'up') + '</div>';
 }
 const tabBtn = n => '<button data-p="' + n[0] + '" onclick="MD.tab(\'' + n[0] + '\')">' + ic(n[0]) + n[1] + '</button>';
-function tab(p, noHash, isBack) {
-  if (!isBack && tabNow && tabNow !== p && $('tabs') && $('tabs').querySelector('.on')) { navStack.push(tabNow); if (navStack.length > 20) navStack.shift(); }
+/* Navigation, like iOS tab apps:
+   - a tab-bar button always opens that tab fresh (this month, all entries) and forgets any back history;
+     tapping the tab you're already on goes back to its top
+   - Back appears only when you've gone deeper inside: followed a link from one screen to another
+     (e.g. Today → See all), or moved to an earlier month, or filtered Activity. One step at a time. */
+let hdrMonth = false;
+function tab(p, noHash) {
+  const same = p === tabNow && $('tabs') && $('tabs').querySelector('.on');
+  navStack = []; viewM = curMonth(); entF = 'All';
+  show(p, noHash, 0, same);
+}
+function show(p, noHash, y, smooth) {
   tabNow = p;
   document.querySelectorAll('#tabs button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === p));
   document.querySelectorAll('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   if (!noHash) history.replaceState(null, '', '#' + p);
-  if ($('main')) $('main').scrollTop = 0;
   render();
+  const m = $('main'); if (m) { if (smooth && m.scrollTo) m.scrollTo({ top: y || 0, behavior: 'smooth' }); else m.scrollTop = y || 0; }
 }
-function back() { if (navStack.length) tab(navStack.pop(), false, true); }
+/* a link inside a screen: remember exactly where you were so Back returns there */
+function go(p) {
+  navStack.push({ p: tabNow, m: viewM, f: entF, y: $('main') ? $('main').scrollTop : 0 }); if (navStack.length > 10) navStack.shift();
+  show(p);
+}
+function canBack() { return navStack.length ? 'link' : hdrMonth && viewM !== curMonth() ? 'month' : tabNow === 'activity' && entF !== 'All' ? 'filter' : ''; }
+function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
+function back() {
+  const k = canBack();
+  if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; show(st.p, false, st.y); }
+  else if (k === 'month') { viewM = curMonth(); render(); }
+  else if (k === 'filter') { entF = 'All'; render(); }
+}
 function firstMonth() { return D && D.since ? D.since.slice(0, 7) : curMonth(); }
 function month(k) { const n = addMonths(viewM, k); if (n < firstMonth() || n > curMonth()) return; viewM = n; render(); }
 function header(title, opts) {
-  opts = opts || {};
+  opts = opts || {}; hdrMonth = !!opts.month;
   const st = !navigator.onLine || (syncErr && syncErr !== 'timeout') ? 'off' : Q.length ? 'pend' : '';
   const status = st === 'off' ? '<button class="status off" onclick="MD.settings()"><i></i>' + (navigator.onLine ? 'Not syncing' : 'Offline') + '</button>'
     : st === 'pend' ? '<button class="status" onclick="MD.settings()"><i></i>' + Q.length + ' to sync</button>' : '';
-  return (navStack.length ? '<button class="backl" onclick="MD.back()">' + ic('back') + 'Back</button>' : '') +
+  return (canBack() ? '<button class="backl" onclick="MD.back()">' + ic('back') + esc(backLabel()) + '</button>' : '') +
     '<div class="hd"><h1>' + title + '</h1><div class="r">' + status + '<button class="icb" onclick="MD.settings()" aria-label="Settings">' + ic('settings') + '</button></div></div>' +
     (opts.sub ? '<div class="sub">' + opts.sub + '</div>' : '') +
     (opts.month ? '<div class="mon"><button onclick="MD.month(-1)"' + (viewM <= firstMonth() ? ' disabled' : '') + ' aria-label="Previous month">' + ic('back') + '</button><b>' + mLabel(viewM, true) + '</b><button onclick="MD.month(1)"' + (viewM >= curMonth() ? ' disabled' : '') + ' aria-label="Next month">' + ic('next') + '</button></div>' : '');
@@ -651,11 +673,11 @@ function renderToday() {
     '<div class="sec"><span>' + MNL[d.getMonth()] + '</span></div><div class="card"><div class="grid">' +
       '<div><div class="lbl">Income</div><div class="v ok">' + inr(c.income) + '</div></div><div><div class="lbl">Spent</div><div class="v">' + inr(c.exp) + '</div></div>' +
       '<div><div class="lbl">EMIs paid</div><div class="v">' + inr(c.emiPaid) + '<span class="small"> / ' + inr(c.emiDue) + '</span></div></div><div><div class="lbl">Saved</div><div class="v">' + inr(c.sav) + '<span class="small"> / ' + inr(c.savGoal) + '</span></div></div></div></div>' +
-    '<div class="card" onclick="MD.tab(\'budget\');setTimeout(()=>{const h=document.getElementById(\'habits\');if(h)h.scrollIntoView({block:\'start\'})},30)"><div class="hd" style="min-height:0"><div><div class="lbl">Habits this month</div><div class="mid">' + c.score + ' of ' + c.rules.length + '</div></div>' + ic('next', 'go') + '</div>' +
+    '<div class="card" onclick="MD.go(\'budget\');setTimeout(()=>{const h=document.getElementById(\'habits\');if(h)h.scrollIntoView({block:\'start\'})},30)"><div class="hd" style="min-height:0"><div><div class="lbl">Habits this month</div><div class="mid">' + c.score + ' of ' + c.rules.length + '</div></div>' + ic('next', 'go') + '</div>' +
       '<div class="dots">' + c.rules.map(r => '<i class="d-' + r.s + '"></i>').join('') + '</div>' +
       (st >= 2 ? '<div class="small" style="margin-top:10px">Logged ' + st + ' days in a row' + (st >= 7 ? '. Keep it going.' : '') + '</div>' : '') +
       (() => { const b = c.rules.find(r => r.s === 'bad') || c.rules.find(r => r.s === 'warn'); return b ? '<div class="small" style="margin-top:10px">' + esc(b.t) + ': ' + esc(b.d) + '</div>' : ''; })() + '</div>' +
-    '<div class="sec"><span>Recent</span><button class="link" onclick="MD.tab(\'activity\')">See all</button></div>' +
+    '<div class="sec"><span>Recent</span><button class="link" onclick="MD.go(\'activity\')">See all</button></div>' +
     (recent.length ? rowsCard(recent.map(txRow)) : '<div class="card empty">Nothing logged yet this month.<br>Tap + every time you pay for something.</div>');
 }
 
@@ -1474,7 +1496,7 @@ function pageX(x) { const m = $('main'); if (!m) return; m.style.transform = x ?
 function qX(x) { $('qm').style.transform = x ? 'translateX(' + x + 'px)' : ''; $('q').style.opacity = x ? String(Math.max(0, 1 - x / innerWidth)) : ''; }
 let sw = null, sd = null;
 const EDGE = 28;
-function swTarget() { if ($('q').classList.contains('on')) return 'q'; if ($('sheet').classList.contains('on') && !sheetClosing) return 'sheet'; if ($('main') && navStack.length) return 'page'; return $('main') ? 'none' : ''; }
+function swTarget() { if ($('q').classList.contains('on')) return 'q'; if ($('sheet').classList.contains('on') && !sheetClosing) return 'sheet'; if ($('main') && canBack()) return 'page'; return $('main') ? 'none' : ''; }
 document.addEventListener('touchstart', e => {
   if (e.touches.length !== 1) { sw = null; return; }
   const t = e.touches[0]; if (t.clientX > EDGE) return;
@@ -1544,7 +1566,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
   settings, saveSettings, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);
