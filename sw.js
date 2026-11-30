@@ -1,5 +1,5 @@
 // Money app: offline shell. Data lives in the page's own storage and syncs to Google Sheets.
-const CACHE = 'money-v2.7.0';
+const CACHE = 'money-v2.7.1';
 const FONTS = 'money-fonts-v1';   // Google Sans, kept across updates so launches never wait for Google
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
