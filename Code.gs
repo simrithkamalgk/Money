@@ -1,0 +1,271 @@
+/**
+ * Money Discipline Tracker: Apps Script backend for SK's phone app.
+ * Paste this whole file into Extensions > Apps Script of the "Money Discipline Tracker" sheet.
+ *
+ * First time:
+ *   1. Run setupApp once (approve access). The Execution log shows your APP KEY.
+ *   2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
+ *   3. Paste the /exec URL and the app key into the phone app.
+ * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
+ * (A brand new deployment gives a new URL, which the phone app would not know.)
+ */
+const CODE_VERSION = '1.0.0';
+
+const S = {
+  tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
+  assets: 'Assets & Net Worth', log: 'Net Worth Log', settings: 'Settings', dash: 'Dashboard', goals: 'Goals'
+};
+const TX_COLS = 8;          // A Date, B Type, C Category, D Amount, E Mode, F Note, G Entry ID, H Logged at
+const FIRST = 5;            // first data row on Budget, Loans, Credit Card and Assets
+const TX_MONTHS_SENT = 4;   // months of entries sent to the phone (older months arrive as totals)
+
+/* ======================= setup ======================= */
+function setupApp() {
+  const p = PropertiesService.getScriptProperties();
+  let k = p.getProperty('APP_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '').slice(0, 24); p.setProperty('APP_KEY', k); }
+  const n = backfillIds();
+  ensureTriggers_();
+  Logger.log('APP KEY: ' + k);
+  Logger.log('Code version ' + CODE_VERSION + ' · IDs added to ' + n + ' old rows · monthly snapshot trigger on');
+}
+/** Gives every Transactions row an Entry ID, so the app can edit and delete it. Safe to run any time. */
+function backfillIds() {
+  const sh = sheet_(S.tx), last = lastRow_(sh);
+  if (last < 2) return 0;
+  const rg = sh.getRange(2, 1, last - 1, 7), v = rg.getValues();
+  let n = 0;
+  const ids = v.map(r => { if (r[0] !== '' && !r[6]) { n++; return ['t' + uid_()]; } return [r[6]]; });
+  if (n) sh.getRange(2, 7, ids.length, 1).setValues(ids);
+  return n;
+}
+function ensureTriggers_() {
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'autoSnapshot'))
+    ScriptApp.newTrigger('autoSnapshot').timeBased().onMonthDay(1).atHour(7).create();
+}
+/** Runs on the 1st of each month: saves net worth for the month that just ended. */
+function autoSnapshot() {
+  const d = new Date(); d.setDate(0);
+  withLock_(() => snapshot_(Utilities.formatDate(d, tz_(), 'yyyy-MM')));
+}
+/** Run from the editor to see what the app receives. */
+function testAll() { Logger.log(JSON.stringify(data_()).slice(0, 4000)); }
+
+/* ======================= web API ======================= */
+function doGet() { return out_({ ok: true, app: 'money', version: CODE_VERSION, note: 'POST JSON with your key to use the API' }); }
+
+function doPost(e) {
+  let b = {};
+  try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return out_({ ok: false, error: 'Bad JSON' }); }
+  const key = PropertiesService.getScriptProperties().getProperty('APP_KEY');
+  if (!key || b.key !== key) return out_({ ok: false, error: 'Wrong app key. Check it in ⚙︎ (run setupApp to see it).' });
+  try {
+    switch (b.action) {
+      case 'ping': return out_({ ok: true, version: CODE_VERSION });
+      case 'all': withLock_(backfillIds); return out_(Object.assign({ ok: true }, data_()));
+      case 'batch': {
+        const results = withLock_(() => (backfillIds(), (b.ops || []).map(op => {
+          try { return { id: op.id, ok: true, res: apply_(op) }; }
+          catch (err) { return { id: op.id, ok: false, error: String(err.message || err) }; }
+        })));
+        SpreadsheetApp.flush();
+        return out_(Object.assign({ ok: true, results: results }, data_()));
+      }
+      case 'add': { // one-step logging, e.g. from an iOS Shortcut: {key, action:'add', amount, category, mode?, type?, note?, date?}
+        const op = { action: 'addTxn', cid: 't' + uid_(), date: b.date, type: b.type || 'Expense', category: b.category, amount: b.amount, mode: b.mode || 'UPI', note: b.note || 'Shortcut' };
+        withLock_(() => apply_(op));
+        SpreadsheetApp.flush();
+        return out_({ ok: true, message: shortcutMsg_(op) });
+      }
+      default: {
+        if (!b.action) throw new Error('No action');
+        const res = withLock_(() => apply_(b));
+        SpreadsheetApp.flush();
+        return out_({ ok: true, res: res });
+      }
+    }
+  } catch (err) { return out_({ ok: false, error: String(err.message || err) }); }
+}
+
+/* ======================= operations ======================= */
+function apply_(op) {
+  switch (op.action) {
+    case 'addTxn': return addTxn_(op);
+    case 'editTxn': return editTxn_(op);
+    case 'deleteTxn': return deleteTxn_(op);
+    case 'setAsset': return setAsset_(op);
+    case 'setBudget': return setBudget_(op);
+    case 'setLoan': return setLoan_(op);
+    case 'setCard': return setCard_(op);
+    case 'snapshot': return snapshot_(op.month || Utilities.formatDate(new Date(), tz_(), 'yyyy-MM'));
+    default: throw new Error('Unknown action ' + op.action);
+  }
+}
+function addTxn_(op) {
+  const sh = sheet_(S.tx);
+  if (!op.cid) throw new Error('Missing entry id');
+  if (findRow_(sh, 7, 2, op.cid)) return { dup: true };          // already saved: the phone retried
+  const amt = Number(op.amount);
+  if (!(amt > 0)) throw new Error('Amount must be more than 0');
+  const types = list_('D');
+  if (types.indexOf(op.type) < 0) throw new Error('Unknown type ' + op.type);
+  if (!op.category) throw new Error('Pick a category');
+  const r = lastRow_(sh) + 1;
+  if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 500);
+  sh.getRange(r, 1, 1, TX_COLS).setValues([[serial_(op.date), op.type, op.category, round2_(amt), op.mode || '', op.note || '', op.cid, new Date()]]);
+  return { row: r };
+}
+function editTxn_(op) {
+  const sh = sheet_(S.tx), r = findRow_(sh, 7, 2, op.cid);
+  if (!r) throw new Error('Entry not found in the sheet (it may have been deleted there)');
+  const f = op.fields || {}, cur = sh.getRange(r, 1, 1, 6).getValues()[0];
+  if (f.date) cur[0] = serial_(f.date);
+  if (f.type) cur[1] = f.type;
+  if (f.category) cur[2] = f.category;
+  if (f.amount != null) { if (!(Number(f.amount) > 0)) throw new Error('Amount must be more than 0'); cur[3] = round2_(f.amount); }
+  if (f.mode != null) cur[4] = f.mode;
+  if (f.note != null) cur[5] = f.note;
+  sh.getRange(r, 1, 1, 6).setValues([cur]);
+  return { row: r };
+}
+function deleteTxn_(op) {
+  const sh = sheet_(S.tx), r = findRow_(sh, 7, 2, op.cid);
+  if (r) sh.deleteRow(r);
+  return { deleted: !!r };
+}
+function setAsset_(op) {
+  const sh = sheet_(S.assets);
+  let r = findRow_(sh, 1, FIRST, op.name);
+  if (!r) { r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST); sh.getRange(r, 1, 1, 2).setValues([[op.name, op.type || 'Other']]); }
+  sh.getRange(r, 3, 1, 2).setValues([[round2_(op.value || 0), serial_(op.date)]]);
+  return { row: r };
+}
+function setBudget_(op) {
+  const sh = sheet_(S.budget);
+  let r = findRow_(sh, 1, FIRST, op.cat);
+  if (!r) {
+    r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
+    sh.getRange(FIRST, 4, 1, 4).copyTo(sh.getRange(r, 4, 1, 4));   // Spent, Left, % used, Status formulas
+    sh.getRange(r, 1).setValue(op.cat);
+  }
+  if (op.limit != null) sh.getRange(r, 3).setValue(round2_(op.limit));
+  if (op.kind) sh.getRange(r, 2).setValue(op.kind);
+  return { row: r };
+}
+function setLoan_(op) {
+  const sh = sheet_(S.loans);
+  let r = findRow_(sh, 1, FIRST, op.name);
+  if (!r) {
+    r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
+    sh.getRange(FIRST, 8, 1, 5).copyTo(sh.getRange(r, 8, 1, 5));   // paid, left, outstanding, this month, last EMI month
+    sh.getRange(r, 1).setValue(op.name);
+  }
+  const f = op.fields || {}, col = { purpose: 2, principal: 3, rate: 4, emi: 5, day: 6, leftStart: 7 };
+  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : (k === 'purpose' ? f[k] : Number(f[k]))); });
+  return { row: r };
+}
+function setCard_(op) {
+  const sh = sheet_(S.card);
+  let r = findRow_(sh, 1, FIRST, op.name);
+  if (!r) {
+    r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
+    sh.getRange(FIRST, 6, 1, 6).copyTo(sh.getRange(r, 6, 1, 6));
+    sh.getRange(r, 1).setValue(op.name);
+  }
+  const f = op.fields || {}, col = { limit: 2, stmtDay: 3, dueDay: 4, opening: 5 };
+  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : Number(f[k])); });
+  return { row: r };
+}
+function snapshot_(month) {
+  SpreadsheetApp.flush();
+  const a = sheet_(S.assets).getRange('H5:H8').getValues().map(x => Number(x[0]) || 0);
+  const sh = sheet_(S.log);
+  let r = findRow_(sh, 1, 2, month);
+  if (!r) r = lastRowIn_(sh, 1, 2) + 1;
+  sh.getRange(r, 1, 1, 6).setValues([["'" + month, a[0], a[1], a[2], a[3], new Date()]]);
+  return { month: month, netWorth: a[3] };
+}
+
+/* ======================= what the phone receives ======================= */
+function data_() {
+  const zone = tz_(), now = new Date();
+  const fd = d => (d instanceof Date) ? Utilities.formatDate(d, zone, 'yyyy-MM-dd') : (d ? String(d) : '');
+  const num = x => (x === '' || x === null || isNaN(Number(x))) ? null : Number(x);
+
+  const st = sheet_(S.settings).getRange('B6:B14').getValues().map(r => r[0]);
+  const settings = { income: num(st[0]) || 0, start: fd(st[1]), savingsTarget: num(st[2]) || 0, wantsCap: num(st[3]) || 0, maxUtil: num(st[4]) || 0,
+    maxEmi: num(st[5]) || 0, efMonths: num(st[6]) || 0, logTarget: num(st[7]) || 0, warn: num(st[8]) || 0.8 };
+  const lists = { types: list_('D'), modes: list_('F'), income: list_('H'), savings: list_('J') };
+
+  const budget = rows_(S.budget, 3).map(r => ({ cat: String(r[0]), kind: r[1] === 'Need' ? 'Need' : 'Want', limit: num(r[2]) || 0 }));
+  const loans = rows_(S.loans, 12).map(r => ({ name: String(r[0]), purpose: r[1], principal: num(r[2]), rate: num(r[3]), emi: num(r[4]) || 0, day: num(r[5]),
+    leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11] }));
+  const cards = rows_(S.card, 11).map(r => ({ name: String(r[0]), limit: num(r[1]), stmtDay: num(r[2]), dueDay: num(r[3]), opening: num(r[4]),
+    spent: num(r[5]) || 0, paid: num(r[6]) || 0, outstanding: num(r[7]) || 0 }));
+  const assets = rows_(S.assets, 5).map(r => ({ name: String(r[0]), type: r[1], value: num(r[2]), updated: fd(r[3]), note: r[4] }));
+
+  const lsh = sheet_(S.log), ll = lastRowIn_(lsh, 1, 2);
+  const log = ll >= 2 ? lsh.getRange(2, 1, ll - 1, 5).getValues().filter(r => r[0] !== '').map(r => ({
+    month: (r[0] instanceof Date) ? Utilities.formatDate(r[0], zone, 'yyyy-MM') : String(r[0]), assets: num(r[1]) || 0, loans: num(r[2]) || 0, card: num(r[3]) || 0, nw: num(r[4]) || 0 })) : [];
+
+  const tsh = sheet_(S.tx), tl = lastRow_(tsh);
+  const cut = new Date(now.getFullYear(), now.getMonth() - (TX_MONTHS_SENT - 1), 1);
+  const cutKey = Utilities.formatDate(cut, zone, 'yyyy-MM-dd');
+  const txns = [], months = {};
+  if (tl >= 2) tsh.getRange(2, 1, tl - 1, TX_COLS).getValues().forEach(r => {
+    if (r[0] === '' || !r[6]) return;
+    const d = fd(r[0]), m = d.slice(0, 7), a = Number(r[3]) || 0;
+    const t = months[m] || (months[m] = { Income: 0, Expense: 0, EMI: 0, 'Card Payment': 0, Savings: 0, n: 0 });
+    t[r[1]] = (t[r[1]] || 0) + a; t.n++;
+    if (d >= cutKey) txns.push({ id: String(r[6]), date: d, type: r[1], cat: String(r[2]), amt: a, mode: r[4], note: r[5] });
+  });
+
+  return { version: CODE_VERSION, today: fd(now), sheetUrl: SpreadsheetApp.getActive().getUrl(), settings, lists, budget, loans, cards, assets, log, txns, months, since: cutKey };
+}
+
+/* ======================= helpers ======================= */
+function shortcutMsg_(op) {
+  SpreadsheetApp.flush();
+  const b = rows_(S.budget, 5).find(r => String(r[0]) === op.category);
+  return 'Logged ₹' + Number(op.amount).toLocaleString('en-IN') + ' to ' + op.category + (b ? '. ₹' + Math.round(Number(b[4]) || 0).toLocaleString('en-IN') + ' left there this month.' : '.');
+}
+function sheet_(n) { const s = SpreadsheetApp.getActive().getSheetByName(n); if (!s) throw new Error('Tab "' + n + '" is missing'); return s; }
+function tz_() { return SpreadsheetApp.getActive().getSpreadsheetTimeZone() || 'Asia/Kolkata'; }
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function uid_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); }
+function round2_(x) { return Math.round(Number(x) * 100) / 100; }
+function withLock_(fn) { const l = LockService.getScriptLock(); l.waitLock(30000); try { return fn(); } finally { l.releaseLock(); } }
+/** yyyy-mm-dd -> sheet date serial, so no time zone can shift the day. Blank = today. */
+function serial_(s) {
+  let y, m, d;
+  const mt = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (mt) { y = +mt[1]; m = +mt[2]; d = +mt[3]; }
+  else { const t = Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd').split('-'); y = +t[0]; m = +t[1]; d = +t[2]; }
+  return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000;
+}
+/** last row with something in column A (array formulas in other columns don't count) */
+function lastRow_(sh) { return lastRowIn_(sh, 1, 1); }
+function lastRowIn_(sh, col, from) {
+  const n = sh.getLastRow(); if (n < from) return from - 1;
+  const v = sh.getRange(from, col, n - from + 1, 1).getValues();
+  for (let i = v.length - 1; i >= 0; i--) if (v[i][0] !== '' && v[i][0] !== null) return from + i;
+  return from - 1;
+}
+function findRow_(sh, col, from, val) {
+  const n = lastRowIn_(sh, col, from); if (n < from) return 0;
+  const v = sh.getRange(from, col, n - from + 1, 1).getValues(), s = String(val);
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i][0] instanceof Date ? Utilities.formatDate(v[i][0], tz_(), 'yyyy-MM') : String(v[i][0]);
+    if (c === s) return from + i;
+  }
+  return 0;
+}
+function rows_(name, width) {
+  const sh = sheet_(name), n = lastRowIn_(sh, 1, FIRST);
+  if (n < FIRST) return [];
+  return sh.getRange(FIRST, 1, n - FIRST + 1, width).getValues().filter(r => r[0] !== '');
+}
+function list_(col) {
+  const v = sheet_(S.settings).getRange(col + '6:' + col + '30').getValues();
+  return v.map(r => String(r[0]).trim()).filter(Boolean);
+}
