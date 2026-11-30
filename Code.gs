@@ -9,7 +9,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.1.0';
+const CODE_VERSION = '1.2.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -113,7 +113,8 @@ function addTxn_(op) {
   if (!op.category) throw new Error('Pick a category');
   const r = lastRow_(sh) + 1;
   if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 500);
-  sh.getRange(r, 1, 1, TX_COLS).setValues([[serial_(op.date), op.type, op.category, round2_(amt), op.mode || '', op.note || '', op.cid, new Date()]]);
+  const at = op.at ? new Date(op.at) : null;   // when it was logged on the phone (voice or tap), even if it synced later
+  sh.getRange(r, 1, 1, TX_COLS).setValues([[serial_(op.date), op.type, op.category, round2_(amt), op.mode || '', op.note || '', op.cid, at && !isNaN(at) ? at : new Date()]]);
   return { row: r };
 }
 function editTxn_(op) {
@@ -227,7 +228,7 @@ function data_() {
     const d = fd(r[0]), m = d.slice(0, 7), a = Number(r[3]) || 0;
     const t = months[m] || (months[m] = { Income: 0, Expense: 0, EMI: 0, 'Card Payment': 0, Savings: 0, n: 0 });
     t[r[1]] = (t[r[1]] || 0) + a; t.n++;
-    if (d >= cutKey) txns.push({ id: String(r[6]), date: d, type: r[1], cat: String(r[2]), amt: a, mode: r[4], note: r[5] });
+    if (d >= cutKey) txns.push({ id: String(r[6]), date: d, type: r[1], cat: String(r[2]), amt: a, mode: r[4], note: r[5], at: r[7] instanceof Date ? Utilities.formatDate(r[7], zone, 'HH:mm') : '' });
   });
 
   return { version: CODE_VERSION, today: fd(now), sheetUrl: SpreadsheetApp.getActive().getUrl(), settings, lists, budget, loans, cards, assets, log, txns, months, since: cutKey };

@@ -14,6 +14,7 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
+    { "name": "Speak an entry", "url": "./#speak", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
     { "name": "Add", "url": "./#add", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
     { "name": "Accounts", "url": "./#accounts", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
     { "name": "Budget", "url": "./#budget", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
