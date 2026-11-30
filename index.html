@@ -186,6 +186,33 @@ input.f::placeholder{color:var(--faint)}
 .setup h1{font-size:30px;margin:18px 0 6px;letter-spacing:-.5px}
 .spin{display:inline-block;width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
+/* low-profile panels: they size to what's in them, the rarely used parts fold away */
+.sheet .box{max-height:86vh;padding:10px 16px calc(14px + var(--sb))}
+.grab{margin-bottom:10px}
+.x{top:10px;right:10px;width:30px;height:30px}
+.sheet h2{font-size:19px;margin:0 0 10px}
+.sheet .card{padding:14px;margin:8px 0;border-radius:18px}
+.sheet .card.tight{padding:2px 14px}
+.sheet .mid{font-size:26px}
+.sheet .row{padding:11px 0}
+.sheet .f-l{margin:14px 2px 6px}
+.sheet input.f{padding:12px}
+.sheet .amt{padding:10px 2px 4px}.sheet .amt input{font-size:38px}.sheet .amt span{font-size:26px}
+.sheet .btn{padding:13px;font-size:15.5px;border-radius:14px}
+.sheet .chip{padding:8px 13px;font-size:14px}
+.sheet .seg button{padding:8px 2px;font-size:13px}
+.sheet .sbtn{margin-top:12px;padding-top:10px}
+details.fold{border-top:1px solid var(--line)}
+.card.tight > details.fold:first-child{border-top:0}
+details.fold > summary{list-style:none;cursor:pointer}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary .row{border-top:0}
+details.fold > summary .go{transition:transform .2s}
+details.fold[open] > summary .go{transform:rotate(90deg)}
+details.fold .in{padding:0 0 14px}
+.seg.mini{flex:none;width:176px}.seg.mini button{padding:6px 4px;font-size:12.5px}
+a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
+.btns{display:flex;gap:8px;margin-top:10px}.btns .btn{flex:1}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -197,7 +224,7 @@ input.f::placeholder{color:var(--faint)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -641,7 +668,7 @@ function sheet(html, key) {
   $('sheet').classList.add('on'); document.body.classList.add('dim');
   if (first && curSheet && curSheet !== 'add') {
     const d = LS.get('md_drafts', {})[curSheet];
-    if (d) { let n = 0; Object.keys(d).forEach(id => { const e = $(id); if (e && d[id] !== '' && e.value !== d[id]) { e.value = d[id]; n++; } });
+    if (d) { let n = 0; Object.keys(d).forEach(id => { const e = $(id); if (e && d[id] !== '' && e.value !== d[id]) { e.value = d[id]; n++; const f = e.closest('details'); if (f) f.open = true; } });
       if (n) { const h = bx.querySelector('h2'); if (h) h.insertAdjacentHTML('afterend', '<div class="draft"><span>Restored what you typed</span><button onclick="MD.forget()">Clear</button></div>'); } }
   }
 }
@@ -777,6 +804,7 @@ function del(id) { queue({ action: 'deleteTxn', cid: id }); done(); toast('Delet
 function repeat(id) { const t = D.txns.find(x => x.id === id); if (t) add({ type: t.type, amt: String(t.amt), cat: t.cat, mode: t.mode, note: t.note }); }
 
 /* ---- budget, loans, card, assets ---- */
+const fold = (title, sub, inner, open) => '<details class="fold"' + (open ? ' open' : '') + '><summary><div class="row"><div class="t"><b>' + title + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>' + ic('next', 'go') + '</div></summary><div class="in">' + inner + '</div></details>';
 const numIn = (id, v, ph) => '<input class="f" id="' + id + '" inputmode="decimal" value="' + (v == null ? '' : esc(v)) + '" placeholder="' + esc(ph || '') + '" autocomplete="off">';
 const val = id => { const e = $(id); return e ? e.value.trim() : ''; };
 const opt = id => val(id) === '' ? undefined : n0(val(id));
@@ -796,18 +824,20 @@ function saveBudget(cat) {
 }
 function loan(name) {
   const l = name ? loansNow().find(x => x.name === name) : null;
-  const top = l ? '<div class="card" style="margin-top:0"><div class="lbl">Outstanding</div><div class="mid">' + inr(l.out) + '</div>' +
-      '<div class="small">' + (l.leftNow ? l.leftNow + ' EMIs of ' + inr(l.emi) + ' left · last one ' + mLabel(l.last) : 'Closed') + (l.rate ? '' : ' · add the interest rate for an exact figure') + '</div>' +
-      (n0(l.leftStart) ? bar(1 - l.leftNow / n0(l.leftStart)) : '') + '</div>' +
-      (l.leftNow ? '<button class="btn pri" data-v="' + esc(l.name) + '" onclick="MD.payEmi(this.dataset.v)">' + (l.paidThis ? 'Log another EMI' : 'Mark this month\'s EMI paid') + '</button>' : '') : '';
   const L = name ? D.loans.find(x => x.name === name) : {};
-  sheet('<h2>' + (name ? esc(name) : 'Add a loan') + '</h2>' + top +
-    '<div class="f-l">' + (name ? 'Details from your loan statement' : 'Name') + '</div>' + (name ? '' : '<input class="f" id="lName" placeholder="e.g. Car loan" autocomplete="off"><div class="f-l">What it was for</div>') +
-    (name ? '' : '<input class="f" id="lPur" placeholder="Optional" autocomplete="off">') +
-    '<div class="two"><div><div class="f-l">EMI</div>' + numIn('lEmi', L.emi, '₹') + '</div><div><div class="f-l">EMI date (day)</div>' + numIn('lDay', L.day, 'e.g. 5') + '</div>' +
+  const fields = (name ? '' : '<div class="f-l" style="margin-top:4px">Name</div><input class="f" id="lName" placeholder="e.g. Car loan" autocomplete="off"><div class="f-l">What it was for</div><input class="f" id="lPur" placeholder="Optional" autocomplete="off">') +
+    '<div class="two"><div><div class="f-l">EMI</div>' + numIn('lEmi', L.emi, '₹') + '</div><div><div class="f-l">EMI day</div>' + numIn('lDay', L.day, 'e.g. 5') + '</div>' +
     '<div><div class="f-l">Interest % a year</div>' + numIn('lRate', L.rate != null ? Math.round(L.rate * 10000) / 100 : '', 'e.g. 13') + '</div><div><div class="f-l">EMIs left on ' + esc(dLabel(startKey() || todayKey())) + '</div>' + numIn('lLeft', L.leftStart, 'e.g. 24') + '</div></div>' +
-    '<div class="small mt">EMIs you mark paid count down from here.' + (startKey() && todayKey() < startKey() ? ' Tracking starts ' + dLabel(startKey()) + '; EMIs logged before that don\'t count.' : '') + '</div>' +
-    '<div class="sbtn"><button class="btn" data-v="' + esc(name || '') + '" onclick="MD.saveLoan(this.dataset.v)">Save details</button></div>', 'loan:' + (name || ''));
+    '<div class="small mt">From your loan statement. EMIs you mark paid count down from here.' + (startKey() && todayKey() < startKey() ? ' Tracking starts ' + dLabel(startKey()) + '.' : '') + '</div>' +
+    '<button class="btn mt" data-v="' + esc(name || '') + '" onclick="MD.saveLoan(this.dataset.v)">Save details</button>';
+  if (!name) { sheet('<h2>Add a loan</h2>' + fields, 'loan:'); return; }
+  const missing = !L.emi || L.rate == null || !L.day;
+  sheet('<h2>' + esc(name) + '</h2><div class="card" style="margin-top:0"><div class="lbl">Outstanding</div><div class="mid">' + inr(l.out) + '</div>' +
+      '<div class="small">' + (l.leftNow ? l.leftNow + ' EMIs of ' + inr(l.emi) + ' left · last ' + mLabel(l.last) : 'Closed') + '</div>' +
+      (n0(l.leftStart) ? bar(1 - l.leftNow / n0(l.leftStart)) : '') + '</div>' +
+    (l.leftNow ? '<button class="btn pri" data-v="' + esc(l.name) + '" onclick="MD.payEmi(this.dataset.v)">' + (l.paidThis ? 'Log another EMI' : 'Mark this month\'s EMI paid') + '</button>' : '') +
+    '<div class="card tight">' + fold('Loan details', [L.rate != null ? (Math.round(L.rate * 1000) / 10) + '%' : 'rate missing', L.day ? 'EMI on the ' + L.day + nth(L.day) : 'EMI day missing'].join(' · '), fields, false) + '</div>' +
+    (missing ? '<div class="small" style="margin:2px 4px">Add the missing details for an exact balance.</div>' : ''), 'loan:' + name);
 }
 function saveLoan(name) {
   const nm = name || val('lName'); if (!nm) { toast('Give the loan a name', true); return; }
@@ -825,15 +855,16 @@ function payEmi(name) {
 }
 function card(name) {
   const k = cardsNow().find(x => x.name === name), K = D.cards.find(x => x.name === name) || {};
-  sheet('<h2>' + esc(name) + '</h2><div class="card" style="margin-top:0"><div class="lbl">You owe</div><div class="mid">' + inr(Math.max(0, k.out)) + '</div>' +
-      '<div class="small">' + (k.limit ? pct(k.util) + ' of the ' + inr(k.limit) + ' limit' : 'Add the limit below') + (k.dueIn != null ? ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's') : '') + '</div>' +
-      (k.limit ? bar(k.util, k.util > n0(D.settings.maxUtil) ? 'var(--bad)' : '') : '') +
-      '<div class="kv mt"><span>Spent on it this month</span><b>' + inr(k.thisM) + '</b></div><div class="kv"><span>Left over from earlier</span><b class="' + (k.old > 0 ? 'bad' : '') + '">' + inr(k.old) + '</b></div></div>' +
-    (k.out > 0 ? '<button class="btn pri" data-v="' + esc(name) + '" onclick="MD.payCard(this.dataset.v)">Pay the bill</button>' : '') +
-    '<div class="two"><div><div class="f-l">Credit limit</div>' + numIn('cLim', K.limit, '₹') + '</div><div><div class="f-l">Owed on ' + esc(dLabel(startKey() || todayKey())) + '</div>' + numIn('cOpen', K.opening, '₹') + '</div>' +
+  const blank = K.opening == null || !K.limit;
+  const fields = '<div class="two"><div><div class="f-l" style="margin-top:4px">Credit limit</div>' + numIn('cLim', K.limit, '₹') + '</div><div><div class="f-l" style="margin-top:4px">Owed on ' + esc(dLabel(startKey() || todayKey())) + '</div>' + numIn('cOpen', K.opening, '₹') + '</div>' +
     '<div><div class="f-l">Statement day</div>' + numIn('cSt', K.stmtDay, 'e.g. 20') + '</div><div><div class="f-l">Due day</div>' + numIn('cDue', K.dueDay, 'e.g. 8') + '</div></div>' +
     '<div class="small mt">Card spends you log after that date keep "You owe" up to date.</div>' +
-    '<div class="sbtn"><button class="btn" data-v="' + esc(name) + '" onclick="MD.saveCard(this.dataset.v)">Save details</button></div>', 'card:' + name);
+    '<button class="btn mt" data-v="' + esc(name) + '" onclick="MD.saveCard(this.dataset.v)">Save details</button>';
+  sheet('<h2>' + esc(name) + '</h2><div class="card" style="margin-top:0"><div class="lbl">You owe</div><div class="mid">' + inr(Math.max(0, k.out)) + '</div>' +
+      '<div class="small">' + (k.limit ? pct(k.util) + ' of ' + inr(k.limit) + ' used' : 'Limit not set') + (k.dueIn != null && k.out > 0 ? ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's') : '') + (k.old > 0 ? ' · <span class="bad">' + inr(k.old) + ' from earlier</span>' : '') + '</div>' +
+      (k.limit ? bar(k.util, k.util > n0(D.settings.maxUtil) ? 'var(--bad)' : '') : '') + '</div>' +
+    (k.out > 0 ? '<button class="btn pri" data-v="' + esc(name) + '" onclick="MD.payCard(this.dataset.v)">Pay the bill</button>' : '') +
+    '<div class="card tight">' + fold('Card details', blank ? 'Add the limit and what you owe' : 'Limit ' + inr(K.limit) + (K.dueDay ? ' · due on the ' + K.dueDay + nth(K.dueDay) : ''), fields, blank) + '</div>', 'card:' + name);
 }
 function saveCard(name) { queue({ action: 'setCard', name: name, fields: { limit: opt('cLim'), opening: opt('cOpen'), stmtDay: opt('cSt'), dueDay: opt('cDue') } }); done(); toast('Card saved'); }
 function payCard(name) { const cc = cardsNow().find(x => x.name === name); if ($('sheet').classList.contains('on')) closeSheet(true); add({ type: 'Card Payment', cat: name, amt: cc && cc.out > 0 ? String(Math.round(cc.out)) : '' }); }
@@ -858,22 +889,23 @@ function snap() { queue({ action: 'snapshot', month: curMonth() }); toast(mLabel
 function settings() {
   let m = 'dark'; try { m = localStorage.getItem('md_theme') || 'dark'; } catch (e) {}
   const S = D.settings, canEdit = (D.version || '0') >= '1.1.0';
-  const st = syncing ? 'Syncing…' : !navigator.onLine ? 'Offline' : syncErr ? (syncErr === 'timeout' ? 'The sheet was slow' : 'Not syncing') : 'Connected';
-  sheet('<h2>Settings</h2>' +
-    '<div class="f-l">Your numbers</div><div class="two">' +
-      '<div><div class="f-l" style="margin-top:0">Monthly take-home</div>' + numIn('sInc', S.income, '₹') + '</div>' +
-      '<div><div class="f-l" style="margin-top:0">Save each month (%)</div>' + numIn('sSav', Math.round(n0(S.savingsTarget) * 100), '15') + '</div>' +
+  const when = lastSync ? new Date(lastSync).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '';
+  const st = syncing ? 'Syncing…' : !navigator.onLine ? 'Offline' + (Q.length ? ' · ' + Q.length + ' waiting' : '') : syncErr && syncErr !== 'timeout' ? 'Not syncing' : Q.length ? Q.length + ' waiting' : (when ? 'Synced at ' + when : 'Not synced yet');
+  const nums = '<div class="two">' +
+      '<div><div class="f-l" style="margin-top:4px">Take-home a month</div>' + numIn('sInc', S.income, '₹') + '</div>' +
+      '<div><div class="f-l" style="margin-top:4px">Save (%)</div>' + numIn('sSav', Math.round(n0(S.savingsTarget) * 100), '15') + '</div>' +
       '<div><div class="f-l">Wants cap (%)</div>' + numIn('sWant', Math.round(n0(S.wantsCap) * 100), '25') + '</div>' +
       '<div><div class="f-l">Emergency fund (months)</div>' + numIn('sEf', S.efMonths, '6') + '</div></div>' +
-    (canEdit ? '<button class="btn pri mt" onclick="MD.saveSettings()">Save my numbers</button>' : '<div class="hint">To change these here, update the sheet code (Code.gs version 1.1.0). Until then, change them on the sheet\'s Settings tab.</div>') +
-    '<div class="f-l">Look</div><div class="seg" id="segT">' + [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(t => '<button class="' + (m === t[0] ? 'on' : '') + '" onclick="MD.setTheme(\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div>' +
-    '<div class="f-l">Sync</div><div class="card tight"><div class="kv"><span>Status</span><b>' + st + '</b></div><div class="kv"><span>Waiting to sync</span><b>' + Q.length + '</b></div>' +
-      '<div class="kv"><span>Last synced</span><b>' + (lastSync ? new Date(lastSync).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'Never') + '</b></div></div>' +
-    (syncErr && syncErr !== 'offline' && syncErr !== 'timeout' ? '<div class="hint">' + esc(syncErr) + '</div>' : '') +
-    '<button class="btn mt" onclick="MD.sync(true)">Sync now</button>' +
-    (D.sheetUrl ? '<a class="btn mt" style="text-decoration:none" href="' + esc(D.sheetUrl) + '" target="_blank" rel="noopener">Open the sheet</a>' : '') +
-    '<div class="f-l">About</div><div class="card tight"><div class="kv"><span>App</span><b>' + VERSION + '</b></div><div class="kv"><span>Sheet code</span><b>' + esc(D.version || '?') + '</b></div></div>' +
-    '<button class="btn mt" onclick="MD.reloadApp()">Reload the app</button><button class="btn ghost" onclick="MD.disconnect()">Disconnect from the sheet</button>', 'settings');
+    (canEdit ? '<button class="btn mt" onclick="MD.saveSettings()">Save</button>' : '<div class="hint">Update the sheet code to 1.1.0 to change these here.</div>');
+  const about = '<div class="small" style="margin-bottom:10px">App ' + VERSION + ' · sheet code ' + esc(D.version || '?') + '</div>' +
+    '<div class="btns"><button class="btn" onclick="MD.reloadApp()">Reload</button><button class="btn" style="color:var(--bad)" onclick="MD.disconnect()">Disconnect</button></div>';
+  sheet('<h2>Settings</h2><div class="card tight">' +
+    '<div class="row"><div class="t"><b>Look</b></div><div class="seg mini" id="segT">' + [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(t => '<button class="' + (m === t[0] ? 'on' : '') + '" onclick="MD.setTheme(\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div></div>' +
+    '<div class="row"><div class="t"><b>Sync</b><small>' + st + '</small></div><button class="act" onclick="MD.sync(true)">Sync now</button></div>' +
+    fold('Your numbers', inr(S.income) + ' a month · save ' + pct(S.savingsTarget), nums, false) +
+    (D.sheetUrl ? '<a class="row" href="' + esc(D.sheetUrl) + '" target="_blank" rel="noopener"><div class="t"><b>Open the sheet</b></div>' + ic('next', 'go') + '</a>' : '') +
+    fold('About', 'Version ' + VERSION, about, false) + '</div>' +
+    (syncErr && syncErr !== 'offline' && syncErr !== 'timeout' ? '<div class="hint">' + esc(syncErr) + '</div>' : ''), 'settings');
 }
 function saveSettings() {
   const S = D.settings, ch = [['income', val('sInc'), 1], ['savingsTarget', val('sSav'), 100], ['wantsCap', val('sWant'), 100], ['efMonths', val('sEf'), 1]];
