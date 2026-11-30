@@ -12,7 +12,21 @@
 <link rel="manifest" href="manifest.webmanifest">
 <title>Money</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@100..900&display=swap">
+<!-- font loads without blocking the first paint (a blocking stylesheet kept the screen blank until Google answered) -->
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@100..900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@100..900&display=swap"></noscript>
+<!-- launch screens: iOS shows these while it starts the app, instead of a blank screen -->
+<link rel="apple-touch-startup-image" href="splash/750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash/1260x2736.png" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
 <script>
 function applyTheme(){var m='dark';try{m=localStorage.getItem('md_theme')||'dark'}catch(e){}
 var t=m==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):m;
@@ -54,6 +68,11 @@ body.dim #sbar{background-color:color-mix(in srgb,var(--bg),#000 55%)}
 .hd{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px}
 .hd h1{margin:0;font-size:30px;font-weight:700;letter-spacing:-.5px}
 .hd .r{display:flex;align-items:center;gap:8px}
+.quote{margin:14px 0 2px;padding:2px 0 2px 12px;border-left:2px solid var(--acc);font-size:14.5px;line-height:1.45;color:var(--sub);transition:opacity .2s}
+.quote span{display:block;font-size:12.5px;color:var(--faint);margin-top:3px}
+.quote.fade{opacity:0}
+.recap{display:flex;gap:18px;margin-top:8px;flex-wrap:wrap}
+.recap div{font-size:13px;color:var(--sub)}.recap b{display:block;font-size:17px;color:var(--text);font-weight:600}
 .icb{width:40px;height:40px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--sub)}
 .icb svg{width:20px;height:20px}
 .sub{color:var(--sub);font-size:14px;margin-top:-2px}
@@ -178,7 +197,7 @@ input.f::placeholder{color:var(--faint)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -447,6 +466,68 @@ function txRow(t) {
     '<div class="a' + (inc ? ' ok' : '') + '">' + (inc ? '+' : '') + inr(t.amt) + '<small>' + dLabel(t.date) + '</small></div></div>';
 }
 
+/* ======================= daily nudge =======================
+   One line a day to keep earning, saving and spending on purpose. Tap it for another. */
+const QUOTES = [
+  ['Pay yourself first. Whatever is left after saving is your spending money.'],
+  ['Every rupee needs a job. Give it one before the month does.'],
+  ['Beware of little expenses; a small leak will sink a great ship.', 'Benjamin Franklin'],
+  ['Earn more, save the raise, spend on what you would happily do again.'],
+  ['Debt is yesterday spending today\'s salary. Pay it down and take your month back.'],
+  ['Your salary is income. Your savings rate is wealth.'],
+  ['Spend freely on what you love, cut hard on what you don\'t.'],
+  ['Skills compound faster than interest. Invest in the next one.'],
+  ['The credit card isn\'t extra money. It\'s next month\'s money, borrowed.'],
+  ['Wants can wait a day. If it still feels right tomorrow, buy it.'],
+  ['Wealth is the money you didn\'t spend.'],
+  ['Log it today, thank yourself on the 1st.'],
+  ['A raise you don\'t save just becomes a bigger lifestyle.'],
+  ['An emergency fund turns emergencies into inconveniences.'],
+  ['Small numbers every day beat big plans someday.'],
+  ['Price is what you pay. Value is what you get.', 'Warren Buffett'],
+  ['Put your savings to work. Money can earn while you sleep.'],
+  ['Every EMI you close is a raise you give yourself.'],
+  ['Know four numbers: what you earn, owe, own and spend.'],
+  ['Discipline today buys freedom later.'],
+  ['Rule No. 1: Never lose money. Rule No. 2: Never forget rule No. 1.', 'Warren Buffett'],
+  ['Spend on things that pay you back: health, skills, time.'],
+  ['The goal isn\'t to stop spending. It\'s to spend on purpose.'],
+  ['Money saved early has the longest time to grow.'],
+  ['Interest on debt works against you every single day.'],
+  ['Before you buy, ask how many hours of work it costs.'],
+  ['Celebrate with money left over, not money borrowed.'],
+  ['Your future self is counting on what you do today.'],
+  ['Earning is a skill. Saving is a habit. Investing is patience.'],
+  ['Never spend your money before you have it.', 'Thomas Jefferson'],
+  ['Look after the small change and the big money looks after itself.'],
+  ['Automate the saving. Keep your willpower for other things.'],
+  ['A budget is permission to spend, not a punishment.'],
+  ['Buy things that earn. Be careful with things that only cost.'],
+  ['Comparison is expensive. Run your own race.'],
+  ['Big goals get paid in small, boring instalments.'],
+  ['If you couldn\'t pay cash for it, think twice about the card.'],
+  ['Earn like it\'s a career, save like it\'s a bill, spend like it\'s a reward.'],
+  ['₹100 saved today is ₹100 working tomorrow.'],
+  ['The month is long. Pace the spending.'],
+  ['Net worth goes up one good decision at a time.'],
+  ['Ask for the raise. Learn the skill. Then save the difference.'],
+  ['Cash flow first, lifestyle second.'],
+  ['Rich is a number in your account, not a label on your wrist.'],
+  ['A no-spend day is a small win. Stack them.']
+];
+let quoteShift = 0;
+function quoteFor(k) { const d = new Date(k + 'T00:00'), n = Math.floor(d.getTime() / 864e5) + quoteShift; return QUOTES[((n * 7) % QUOTES.length + QUOTES.length) % QUOTES.length]; }
+function quoteHTML() { const q = quoteFor(todayKey()); return '“' + esc(q[0]) + '”' + (q[1] ? '<span>' + esc(q[1]) + '</span>' : ''); }
+function nextQuote(el) { el.classList.add('fade'); setTimeout(() => { quoteShift++; el.innerHTML = quoteHTML(); el.classList.remove('fade'); }, 180); }
+function greeting() { const h = new Date().getHours(); return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
+/* days in a row with at least one entry, up to today (or yesterday if today is still empty) */
+function streak() {
+  const days = new Set(D.txns.map(t => t.date)); let k = todayKey(), n = 0;
+  if (!days.has(k)) k = yKey();
+  while (days.has(k)) { n++; k = addDays(k, -1); }
+  return n;
+}
+
 /* ======================= TODAY ======================= */
 function upcoming(c) {
   const S = D.settings, items = [];
@@ -463,7 +544,12 @@ function renderToday() {
   let planNote = '';
   if (c.free <= 0) planNote = '<div class="note">EMIs and your savings goal take all of this month\'s income. Any spending now comes out of savings.</div>';
   else if (c.free < c.limits) planNote = '<div class="note">Your category limits add up to <b>' + inr(c.limits) + '</b>, but after EMIs and savings only <b>' + inr(c.free) + '</b> is free. Today\'s number uses ' + inr(c.free) + '.</div>';
-  $('p-today').innerHTML = header('Today', { sub: DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MNL[d.getMonth()] }) +
+  const st = streak(), pm = addMonths(curMonth(), -1), showRecap = d.getDate() <= 5 && pm >= firstMonth();
+  let recap = '';
+  if (showRecap) { const p = calc(pm); if (p.tx.length) recap = '<div class="card"><div class="lbl">' + MNL[Number(pm.slice(5)) - 1] + ' in short</div><div class="recap">' +
+    '<div><b>' + inr(p.exp) + '</b>spent of ' + inr(p.plan) + '</div><div><b>' + inr(p.sav) + '</b>saved · ' + pct(p.inc ? p.sav / p.inc : 0) + '</div><div><b>' + p.score + ' of ' + p.rules.length + '</b>habits</div></div></div>'; }
+  $('p-today').innerHTML = header('Today', { sub: greeting() + ' · ' + DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MNL[d.getMonth()] }) +
+    '<div class="quote" onclick="MD.nq(this)">' + quoteHTML() + '</div>' + recap +
     '<div class="card"><div class="lbl">Safe to spend today</div><div class="big ' + (good ? '' : 'bad') + '">' + inr(c.safeToday) + '</div>' +
       '<div class="small">' + (c.left >= 0 ? inr(c.left) + ' left this month' : inr(-c.left) + ' over this month\'s plan') + ' · ' + c.daysLeft + ' day' + (c.daysLeft === 1 ? '' : 's') + ' to go</div>' +
       bar(c.plan ? c.exp / c.plan : (c.exp ? 1 : 0), c.exp > c.plan ? 'var(--bad)' : '') +
@@ -474,6 +560,7 @@ function renderToday() {
       '<div><div class="lbl">EMIs paid</div><div class="v">' + inr(c.emiPaid) + '<span class="small"> / ' + inr(c.emiDue) + '</span></div></div><div><div class="lbl">Saved</div><div class="v">' + inr(c.sav) + '<span class="small"> / ' + inr(c.savGoal) + '</span></div></div></div></div>' +
     '<div class="card" onclick="MD.tab(\'budget\');setTimeout(()=>{const h=document.getElementById(\'habits\');if(h)h.scrollIntoView({block:\'start\'})},30)"><div class="hd" style="min-height:0"><div><div class="lbl">Habits this month</div><div class="mid">' + c.score + ' of ' + c.rules.length + '</div></div>' + ic('next', 'go') + '</div>' +
       '<div class="dots">' + c.rules.map(r => '<i class="d-' + r.s + '"></i>').join('') + '</div>' +
+      (st >= 2 ? '<div class="small" style="margin-top:10px">Logged ' + st + ' days in a row' + (st >= 7 ? '. Keep it going.' : '') + '</div>' : '') +
       (() => { const b = c.rules.find(r => r.s === 'bad') || c.rules.find(r => r.s === 'warn'); return b ? '<div class="small" style="margin-top:10px">' + esc(b.t) + ': ' + esc(b.d) + '</div>' : ''; })() + '</div>' +
     '<div class="sec"><span>Recent</span><button class="link" onclick="MD.tab(\'activity\')">See all</button></div>' +
     (recent.length ? rowsCard(recent.map(txRow)) : '<div class="card empty">Nothing logged yet this month.<br>Tap + every time you pay for something.</div>');
@@ -928,7 +1015,7 @@ function start() {
   if (h === 'add') add();
   scheduleSync(200);
 }
-window.MD = { tab, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
+window.MD = { nq: el => nextQuote(el), tab, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
   settings, saveSettings, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);
