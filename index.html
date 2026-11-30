@@ -280,7 +280,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.6.0';
+const VERSION = '2.6.1';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -1099,7 +1099,8 @@ function vnMove(e) {
   let dx = Math.min(0, e.clientX - s.x0), dy = Math.min(0, e.clientY - s.y0);
   if (-dx > -dy) dy = 0; else dx = 0;                     // one direction at a time
   s.dx = dx; s.dy = dy;                                   // drawn on the next frame by vnLoop
-  if (-dx > VN_CANCEL) vnCancel('Cancelled', 'left');
+  const now = performance.now(); (s.hist = s.hist || []).push([now, dx]); while (s.hist.length > 2 && now - s.hist[0][0] > 80) s.hist.shift();
+  if (-dx > VN_CANCEL) { const h = s.hist[0]; s.v = now > h[0] ? (dx - h[1]) / (now - h[0]) : 0; vnCancel('', 'left'); }
   else if (-dy > VN_LOCK) vnLock();
 }
 function vnUp(e) {
@@ -1232,8 +1233,8 @@ function stopAnims() { for (let i = 0; i < arguments.length; i++) { const e = ar
 function vnLoop(s) {
   if (VN !== s || s.done) return;
   s.lv += (s.lvl - s.lv) * (s.lvl > s.lv ? 0.35 : 0.12);    // smoothed level: quick to rise, slow to fall
-  const bar = $('vbar'); bar.style.setProperty('--lvl', s.lv.toFixed(3));
-  if (!s.locked) {
+  if (s.locked) $('vbar').style.setProperty('--lvl', s.lv.toFixed(3));
+  else {
     const bub = $('vbub'), p = Math.min(1, -s.dy / VN_LOCK), c = Math.min(1, -s.dx / VN_CANCEL);
     bub.style.transform = 'translate3d(' + s.dx + 'px,' + s.dy + 'px,0)';
     bub.firstChild.style.transform = 'scale(' + (1 + s.lv * 0.85).toFixed(3) + ')';
@@ -1260,7 +1261,7 @@ function vnUI(m, how, done) {
     anim(lk, [{ opacity: 0, transform: 'translate3d(0,18px,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], 260, { delay: 70 });
     anim($('vbSlide'), [{ opacity: 0, transform: 'translate3d(24px,0,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], 240, { delay: 40 });
   } else if (prev === 'hold' && m !== 'hold') bubOut(m === 'lock' ? 'lock' : 'send', s);
-  if (prev === 'off') anim(bar, [{ opacity: 0, transform: 'translate3d(0,14px,0)' }, { opacity: 1, transform: 'none' }], 200);
+  if (prev === 'off') { stopAnims.apply(null, barKids()); barKids().forEach(k => anim(k, [{ opacity: 0 }, { opacity: 1 }], 180)); }
   const mid = $('vbMid'), key = m + '|' + (m === 'lock' ? (s.text || '') : '');
   if (mid.dataset.k !== key) {
     const modeChange = (mid.dataset.k || '').split('|')[0] !== m;
@@ -1272,24 +1273,39 @@ function vnUI(m, how, done) {
     }
   }
 }
-/* the bubble leaves: flies off left (cancel), up into the lock, or shrinks away (sent) */
+const barKids = () => Array.from($('vbar').children);
+/* the bubble leaves: glides off left at the speed your finger was moving (cancel), flies up into the lock,
+   or shrinks away (sent). All on the compositor, so nothing stutters. */
 function bubOut(kind, s) {
   const bub = $('vbub'), lk = $('vlock'); if (!bub.classList.contains('on')) return;
   const dx = (s && s.dx) || 0, dy = (s && s.dy) || 0, from = bub.style.transform || 'translate3d(0,0,0)';
-  const to = kind === 'left' ? 'translate3d(' + (dx - 120) + 'px,' + dy + 'px,0) scale(.3)' : kind === 'lock' ? 'translate3d(0,' + (-(VN_LOCK + 44)) + 'px,0) scale(.3)' : 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(.55)';
   stopAnims(bub, lk, bub.lastChild);
-  const a = anim(bub, [{ transform: from, opacity: 1 }, { transform: to, opacity: 0 }], kind === 'left' ? 260 : 220, { fill: 'forwards', easing: kind === 'left' ? 'cubic-bezier(.3,.6,.3,1)' : EASE });
+  let a;
+  if (kind === 'left') {
+    /* keep the finger's speed: the curve's starting slope = finger speed × time ÷ distance */
+    const T = 380, v = Math.min(3, Math.max(0.15, -((s && s.v) || -0.4))), Dist = Math.min(200, Math.max(70, v * T / 2.2)), k = v * T / Dist;
+    a = anim(bub, [{ transform: from, opacity: 1 }, { opacity: 0.9, offset: 0.3 }, { transform: 'translate3d(' + (dx - Dist) + 'px,' + dy + 'px,0) scale(.3)', opacity: 0 }],
+      T, { fill: 'forwards', easing: 'cubic-bezier(.3,' + (0.3 * k).toFixed(3) + ',.4,1)' });
+  } else if (kind === 'lock') a = anim(bub, [{ transform: from, opacity: 1 }, { transform: 'translate3d(0,' + (-(VN_LOCK + 44)) + 'px,0) scale(.3)', opacity: 0 }], 240, { fill: 'forwards' });
+  else a = anim(bub, [{ transform: from, opacity: 1 }, { transform: from + ' scale(.55)', opacity: 0 }], 200, { fill: 'forwards' });
   anim(lk, [{ opacity: 1, transform: lk.style.transform || 'none' }, { opacity: 0, transform: kind === 'lock' ? 'translate3d(0,-14px,0) scale(.8)' : 'translate3d(0,16px,0)' }], 200, { fill: 'forwards' });
-  if (kind === 'left') anim($('vbSlide'), [{ opacity: $('vbSlide').style.opacity || 1 }, { opacity: 0 }], 160, { fill: 'forwards' });
-  const fin = () => { bub.classList.remove('on'); lk.classList.remove('on'); stopAnims(bub, lk, $('vbSlide')); };
+  const fin = () => { bub.classList.remove('on'); lk.classList.remove('on'); stopAnims(bub, lk); };
   if (a) a.finished.then(fin, () => {}); else fin();
 }
+/* the bar never fades or moves as a whole (that let the tab bar peek through and looked like a cut):
+   its contents fade, then the tab bar's buttons fade back in on the same background */
 function vnOut(kind, s) {
   const bar = $('vbar'); bar.style.pointerEvents = 'none';
   bubOut(kind === 'left' ? 'left' : 'send', s);
-  const a = anim(bar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translate3d(0,14px,0)' }], 220, { fill: 'forwards', delay: kind === 'left' ? 90 : 0 });
-  const fin = () => { if (bar.dataset.m !== 'off') return; bar.className = ''; bar.style.pointerEvents = ''; bar.style.removeProperty('--lvl'); $('vbMid').dataset.k = ''; stopAnims(bar); };
-  if (a) a.finished.then(fin, () => {}); else fin();
+  const kids = barKids(); stopAnims.apply(null, kids);
+  const outs = kids.map(k => anim(k, [{ opacity: getComputedStyle(k).opacity }, { opacity: 0 }], kind === 'left' ? 150 : 170, { fill: 'forwards', easing: 'ease-out' })).filter(Boolean);
+  const fin = () => {
+    if (bar.dataset.m !== 'off') return;
+    bar.className = ''; bar.style.pointerEvents = ''; bar.style.removeProperty('--lvl'); $('vbMid').dataset.k = ''; stopAnims.apply(null, kids);
+    const tb = $('tabs'); if (tb) Array.from(tb.querySelectorAll('#tabs > button, #tabs .duo > button')).forEach((b, i) =>
+      anim(b, [{ opacity: 0, transform: 'translate3d(0,6px,0) scale(.94)' }, { opacity: 1, transform: 'none' }], 240, { delay: Math.abs(i - 2.5) * 18 }));
+  };
+  if (outs.length) outs[0].finished.then(fin, () => {}); else fin();
 }
 /* leaving the app (or a call) always stops recording and frees the mic */
 function micAway() {
