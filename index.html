@@ -280,7 +280,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.7.1';
+const VERSION = '2.7.2';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -423,7 +423,10 @@ function loansNow() {
     const pend = D.txns.filter(t => t.pending && t.type === 'EMI' && t.cat === l.name && t.date >= st).length;
     const left = Math.max(0, n0(l.left) - pend);
     const paidThis = D.txns.some(t => t.type === 'EMI' && t.cat === l.name && t.date.slice(0, 7) === cm);
-    return Object.assign({}, l, { leftNow: left, out: pend ? loanOut(l, left) : n0(l.outstanding), paidThis: paidThis, last: left ? addMonths(cm, left - 1 + (paidThis ? 1 : 0)) : '' });
+    /* a loan whose first EMI is in a later month (sheet shows "From yyyy-mm") is not due yet */
+    const fm = /^From (\d{4}-\d{2})$/.exec(String(l.thisMonth || '')), from = fm && fm[1] > cm ? fm[1] : '';
+    return Object.assign({}, l, { leftNow: left, out: pend ? loanOut(l, left) : n0(l.outstanding), paidThis: paidThis, from: from,
+      due: left > 0 && !paidThis && !from, last: left ? (from ? addMonths(from, left - 1) : addMonths(cm, left - 1 + (paidThis ? 1 : 0))) : '' });
   });
 }
 function cardsNow() {
@@ -460,7 +463,7 @@ function calc(m) {
   const W = wealth();
   const isCur = m === cm, past = m < cm, days = dim(m);
   /* EMIs for the month: paid so far + still due (current month); paid (past months) */
-  const emiDue = isCur ? emiPaid + W.L.filter(l => l.leftNow > 0 && !l.paidThis).reduce((a, l) => a + n0(l.emi), 0) : emiPaid;
+  const emiDue = isCur ? emiPaid + W.L.filter(l => l.due).reduce((a, l) => a + n0(l.emi), 0) : emiPaid;
   const savGoal = n0(S.savingsTarget) * inc;
   const limits = D.budget.reduce((a, b) => a + n0(b.limit), 0);
   const free = inc - emiDue - savGoal;
@@ -662,7 +665,7 @@ function streak() {
 function upcoming(c) {
   const S = D.settings, items = [];
   if (!c.income && n0(S.income)) items.push({ t: 'Salary', s: 'Not logged this month', a: 'Log ' + inr(S.income), f: 'MD.add({type:\'Income\',cat:\'Salary\',amt:\'' + n0(S.income) + '\'})' });
-  c.W.L.filter(l => l.leftNow > 0 && !l.paidThis).sort((a, b) => n0(a.day || 40) - n0(b.day || 40)).forEach(l =>
+  c.W.L.filter(l => l.due).sort((a, b) => n0(a.day || 40) - n0(b.day || 40)).forEach(l =>
     items.push({ t: l.name, s: 'EMI ' + inr(l.emi) + (l.day ? ' · due on the ' + l.day + nth(l.day) : ' · due this month'), a: 'Mark paid', f: 'MD.payEmi(this.dataset.v)', v: l.name }));
   c.W.C.filter(k => k.out > 0).forEach(k => items.push({ t: 'Card bill', s: inr(k.out) + (k.dueIn != null ? (k.dueIn === 0 ? ' · due today' : ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's')) : ' · add the due date'), a: 'Pay', f: 'MD.payCard(this.dataset.v)', v: k.name }));
   return items.slice(0, 5);
@@ -752,7 +755,7 @@ function renderAccounts() {
     '<div class="card"><div class="lbl">Net worth</div><div class="big ' + (W.nw < 0 ? 'bad' : '') + '">' + inr(W.nw) + '</div><div class="small">' + inr(W.assets) + ' you own − ' + inr(W.loans + W.card) + ' you owe</div>' + chart(pts) +
       '<button class="link mt" onclick="MD.snap()">' + (snapped ? 'Update' : 'Save') + ' the ' + mLabel(cm) + ' snapshot</button></div>' +
     '<div class="sec"><span>You owe</span><span>' + inr(W.loans + W.card) + '</span></div>' +
-    rowsCard(W.L.map(l => '<div class="row tap" data-v="' + esc(l.name) + '" onclick="MD.loan(this.dataset.v)"><div class="t"><b>' + esc(l.name) + '</b><small>' + (l.leftNow ? inr(l.emi) + ' a month · ' + l.leftNow + ' left' : 'Closed') + '</small></div><div class="a">' + inr(l.out) + '<small>' + (l.leftNow ? (l.paidThis ? 'Paid this month' : 'Due this month') : '') + '</small></div></div>')
+    rowsCard(W.L.map(l => '<div class="row tap" data-v="' + esc(l.name) + '" onclick="MD.loan(this.dataset.v)"><div class="t"><b>' + esc(l.name) + '</b><small>' + (l.leftNow ? inr(l.emi) + ' a month · ' + l.leftNow + ' left' : 'Closed') + '</small></div><div class="a">' + inr(l.out) + '<small>' + (l.leftNow ? (l.paidThis ? 'Paid this month' : l.from ? 'Starts ' + mLabel(l.from) : 'Due this month') : '') + '</small></div></div>')
       .concat(W.C.map(k => '<div class="row tap" data-v="' + esc(k.name) + '" onclick="MD.card(this.dataset.v)"><div class="t"><b>' + esc(k.name) + '</b><small>' + (k.opening == null ? 'Add the balance and limit' : k.limit ? pct(k.util) + ' of ' + inr(k.limit) + ' used' : 'Add the limit') + '</small></div><div class="a">' + inr(Math.max(0, k.out)) + '<small>' + (k.dueIn != null && k.out > 0 ? 'due in ' + k.dueIn + 'd' : '') + '</small></div></div>'))) +
     '<button class="btn mt" onclick="MD.loan()">Add a loan</button>' +
     '<div class="sec"><span>You own</span><span>' + inr(W.assets) + '</span></div>' +
