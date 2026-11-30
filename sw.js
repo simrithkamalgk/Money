@@ -1,5 +1,5 @@
 // Money app: offline shell. Data lives in the page's own storage and syncs to Google Sheets.
-const CACHE = 'money-v1.2.0';
+const CACHE = 'money-v2.0.0';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

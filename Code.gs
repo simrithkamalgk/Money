@@ -9,7 +9,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.0.0';
+const CODE_VERSION = '1.1.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -97,6 +97,7 @@ function apply_(op) {
     case 'setBudget': return setBudget_(op);
     case 'setLoan': return setLoan_(op);
     case 'setCard': return setCard_(op);
+    case 'setSetting': return setSetting_(op);
     case 'snapshot': return snapshot_(op.month || Utilities.formatDate(new Date(), tz_(), 'yyyy-MM'));
     default: throw new Error('Unknown action ' + op.action);
   }
@@ -176,6 +177,15 @@ function setCard_(op) {
   Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : Number(f[k])); });
   return { row: r };
 }
+/** Salary and targets, edited from the app. Rows match the Settings tab (B6:B14). */
+const SETTING_ROWS = { income: 6, start: 7, savingsTarget: 8, wantsCap: 9, maxUtil: 10, maxEmi: 11, efMonths: 12, logTarget: 13, warn: 14 };
+function setSetting_(op) {
+  const r = SETTING_ROWS[op.key]; if (!r) throw new Error('Unknown setting ' + op.key);
+  const v = op.key === 'start' ? serial_(op.value) : Number(op.value);
+  if (op.key !== 'start' && !(v >= 0)) throw new Error('Enter a number');
+  sheet_(S.settings).getRange(r, 2).setValue(v);
+  return { key: op.key };
+}
 function snapshot_(month) {
   SpreadsheetApp.flush();
   const a = sheet_(S.assets).getRange('H5:H8').getValues().map(x => Number(x[0]) || 0);
@@ -202,7 +212,7 @@ function data_() {
     leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11] }));
   const cards = rows_(S.card, 11).map(r => ({ name: String(r[0]), limit: num(r[1]), stmtDay: num(r[2]), dueDay: num(r[3]), opening: num(r[4]),
     spent: num(r[5]) || 0, paid: num(r[6]) || 0, outstanding: num(r[7]) || 0 }));
-  const assets = rows_(S.assets, 5).map(r => ({ name: String(r[0]), type: r[1], value: num(r[2]), updated: fd(r[3]), note: r[4] }));
+  const assets = rows_(S.assets, 6).map(r => ({ name: String(r[0]), type: r[1], value: num(r[2]), updated: fd(r[3]), note: r[4], added: num(r[5]) || 0 }));
 
   const lsh = sheet_(S.log), ll = lastRowIn_(lsh, 1, 2);
   const log = ll >= 2 ? lsh.getRange(2, 1, ll - 1, 5).getValues().filter(r => r[0] !== '').map(r => ({
