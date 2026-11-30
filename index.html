@@ -156,7 +156,7 @@ nav button.on svg{stroke:var(--tc);filter:drop-shadow(0 0 6px color-mix(in srgb,
 .toast.err{background:var(--red);color:#2a0606}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:30;display:none;align-items:flex-end}
 .sheet.on{display:flex}
-.sheet .box{position:relative;will-change:transform;background:var(--sheet);width:100%;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + var(--sb));border-top:1px solid var(--border);animation:up .22s cubic-bezier(.3,1.1,.5,1)}
+.sheet .box{position:relative;will-change:transform;overscroll-behavior:contain;touch-action:pan-y;background:var(--sheet);width:100%;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + var(--sb));border-top:1px solid var(--border);animation:up .22s cubic-bezier(.3,1.1,.5,1)}
 @keyframes up{from{transform:translateY(60px)}to{transform:none}}
 .x{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;border:0;background:var(--head);color:var(--muted);font-size:16px;line-height:34px;text-align:center;z-index:3}
 .draft{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--teal);background:color-mix(in srgb,var(--teal) 12%,transparent);border-radius:11px;padding:8px 11px;margin:-2px 0 10px}
@@ -211,7 +211,7 @@ svg.ch{width:100%;height:150px;display:block}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -655,7 +655,8 @@ function renderGoals(c) {
 /* key names the panel, so what was typed can come back if it is closed without saving */
 function sheet(html, key) {
   const first = !$('sheet').classList.contains('on') || curSheet !== (key || '');
-  curSheet = key || '';
+  curSheet = key || ''; sheetGen++; sheetClosing = false;
+  const bx = $('sheetBox'); bx.style.transform = ''; bx._y = 0; bx._x = 0; $('sheet').style.background = '';
   $('sheetBox').innerHTML = '<div class="grab"></div><button class="x" onclick="MD.dismiss()" aria-label="Close">✕</button>' + html;
   $('sheet').classList.add('on'); document.body.classList.add('dim');
   if (first && curSheet && curSheet !== 'add') {
@@ -664,11 +665,21 @@ function sheet(html, key) {
       if (n) { const h = $('sheetBox').querySelector('h2'); if (h) h.insertAdjacentHTML('afterend', '<div class="draft"><span>Restored what you typed</span><button onclick="MD.forget()">Clear</button></div>'); } }
   }
 }
-function closeSheet() { $('sheet').classList.remove('on'); document.body.classList.remove('dim'); const b = $('sheetBox'); b.style.transform = ''; b.style.transition = ''; $('sheet').style.background = ''; }
+/* every close slides the panel down; v = release speed in px/ms when a finger threw it */
+let sheetGen = 0, sheetClosing = false;
+function closeSheet(instant, v) {
+  const b = $('sheetBox'), sh = $('sheet'); if (!sh.classList.contains('on')) return;
+  const gen = sheetGen;
+  const fin = () => { if (gen !== sheetGen) return; sheetClosing = false; sh.classList.remove('on'); document.body.classList.remove('dim'); b.style.transform = ''; b._y = 0; b._x = 0; sh.style.background = ''; };
+  if (instant || reduceMo()) { fin(); return; }
+  sheetClosing = true;
+  if (b._x) { animate(b._x, innerWidth, v || 0, boxX, fin); return; }
+  animate(b._y || 0, b.offsetHeight + 30, v || 0, boxY, fin);
+}
 /* saved: forget the draft for this panel */
 function done() { if (curSheet === 'add') LS.set('md_draft', null); else if (curSheet) { const d = LS.get('md_drafts', {}); delete d[curSheet]; LS.set('md_drafts', d); } closeSheet(); }
 /* closed without saving (swipe, ✕, tap outside): keep what was typed */
-function dismiss() {
+function dismiss(instant, v) {
   if (curSheet === 'add' && F && !F.id) {
     const a = $('fAmt'); if (a) F.amt = a.value.replace(/[^0-9.]/g, ''); const n = $('fNote'); if (n) F.note = n.value;
     LS.set('md_draft', (F.amt || F.note) ? F : null);
@@ -676,7 +687,7 @@ function dismiss() {
     const vals = {}; $('sheetBox').querySelectorAll('input[id]').forEach(e => { if (e.value !== '') vals[e.id] = e.value; });
     const d = LS.get('md_drafts', {}); if (Object.keys(vals).length) d[curSheet] = vals; else delete d[curSheet]; LS.set('md_drafts', d);
   }
-  closeSheet();
+  closeSheet(instant, v);
 }
 function forget() {
   if (curSheet === 'add') { LS.set('md_draft', null); add(); return; }
@@ -876,7 +887,7 @@ function disconnect() {
   if (Q.length && !confirm(Q.length + ' changes have not synced yet and will be lost. Disconnect anyway?')) return;
   ['md_cfg', 'md_data', 'md_q', 'md_last'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} }); location.reload();
 }
-function toast(msg, err) { const t = $('toast'); t.textContent = msg; const up = $('sheet').classList.contains('on') ? ' top' : ''; t.className = 'toast show' + (err ? ' err' : '') + up; clearTimeout(t._h); t._h = setTimeout(() => { t.className = 'toast' + (err ? ' err' : ''); }, 2400); }
+function toast(msg, err) { const t = $('toast'); t.textContent = msg; const up = $('sheet').classList.contains('on') && !sheetClosing ? ' top' : ''; t.className = 'toast show' + (err ? ' err' : '') + up; clearTimeout(t._h); t._h = setTimeout(() => { t.className = 'toast' + (err ? ' err' : ''); }, 2400); }
 
 /* ----- celebration ----- */
 function celebrate(title, sub) {
@@ -961,53 +972,112 @@ window.MD = { tab, month, add, edit, del, fset, famt, fsave, ef: f => { entF = f
   editBudget, saveBudget, editLoan, saveLoan, payEmi, payCard, editCard, saveCard, editAsset, saveAsset, snap, syncInfo, settings, setTheme, reloadApp, disconnect,
   sync, closeSheet, connect, rerender: () => render(), celebrate, back, dismiss, forget };
 
-/* ======================= swipe from the left edge = back, everywhere =======================
-   Order: quick menu → open panel (kept as a draft) → previous tab. The thing on top follows the finger. */
+/* ======================= gestures, one feel everywhere =======================
+   What you drag follows the finger. On release the speed decides: thrown or dragged far enough,
+   it carries on at your speed and leaves; otherwise a spring settles it back.
+   Left-edge swipe: quick menu → open panel (kept as a draft) → previous tab.
+   Pull down on any panel: closes it the same way (from the top of its content). */
+function track(g, v) { const t = performance.now(); g.s.push([t, v]); while (g.s.length > 2 && t - g.s[0][0] > 100) g.s.shift(); }
+function speed(g) { const a = g.s[0], b = g.s[g.s.length - 1]; if (!a || b[0] - a[0] < 8) return 0; return (b[1] - a[1]) / (b[0] - a[0]); }
+/* Thrown: it keeps the finger's speed and picks up more as it leaves, like momentum plus a little gravity
+   (x = v·t + ½·a·t²), so a hard flick is gone in under 200 ms and a gentle one takes about 400.
+   Not thrown (✕, Save, tap outside, a slow drag past the line) or settling into place: a steady 280 ms ease-out. */
+const ACC = 0.006; // px/ms²
+function animate(from, to, v, step, done, settle) {
+  const dist = to - from, d = Math.abs(dist), sp = Math.abs(v);
+  const thrown = !settle && sp >= 0.3 && Math.sign(v) === Math.sign(dist);
+  let dur = thrown ? (-sp + Math.sqrt(sp * sp + 2 * ACC * d)) / ACC : 280;
+  dur = reduceMo() ? 0 : Math.max(90, Math.min(450, dur));
+  window.__lastAnim = Math.round(dur);
+  if (!dur) { step(to); if (done) done(); return; }
+  const pos = thrown ? (t => Math.min(1, (sp * t + 0.5 * ACC * t * t) / d)) : (t => 1 - Math.pow(1 - t / dur, 3));
+  const t0 = performance.now();
+  const f = now => { const t = Math.min(dur, now - t0); step(from + dist * pos(t)); if (t < dur) requestAnimationFrame(f); else if (done) done(); };
+  requestAnimationFrame(f);
+}
+window.__lastAnim = 0;
+/* damped spring back to 0, starting with the release speed (v in px/ms) */
+function spring(from, v, step, done) {
+  if (reduceMo()) { step(0); if (done) done(); return; }
+  const k = 520, c = 2 * Math.sqrt(k) * 0.8; let x = from, vel = v * 1000, last = performance.now();
+  const f = t => { const dt = Math.min(0.032, Math.max(0.001, (t - last) / 1000)); last = t;
+    vel += (-k * x - c * vel) * dt; x += vel * dt;
+    if (Math.abs(x) < 0.4 && Math.abs(vel) < 8) { step(0); if (done) done(); return; }
+    step(x); requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+}
+const dimTo = p => { $('sheet').style.background = 'rgba(0,0,0,' + (0.6 * Math.min(1, Math.max(0, 1 - p))).toFixed(3) + ')'; };
+function boxY(y) { const b = $('sheetBox'); b._y = y; b.style.transform = y ? 'translateY(' + y + 'px)' : ''; dimTo(y / Math.max(1, b.offsetHeight)); }
+function boxX(x) { const b = $('sheetBox'); b._x = x; b.style.transform = x ? 'translateX(' + x + 'px)' : ''; dimTo(x / innerWidth); }
+function pageX(x) { const m = $('main'); m.style.transform = x ? 'translateX(' + x + 'px)' : ''; m.style.opacity = x ? String(Math.max(0.35, 1 - Math.abs(x) / innerWidth * 0.8)) : ''; }
+function qX(x) { $('qm').style.transform = x ? 'translateX(' + x + 'px)' : ''; $('q').style.opacity = x ? String(Math.max(0, 1 - x / innerWidth)) : ''; }
+
+/* ---- left edge ---- */
 let sw = null;
 const EDGE = 28;
-function swTarget() { if ($('q').classList.contains('on')) return 'q'; if ($('sheet').classList.contains('on')) return 'sheet'; if ($('main') && navStack.length) return 'page'; return $('main') ? 'none' : ''; }
+function swTarget() { if ($('q').classList.contains('on')) return 'q'; if ($('sheet').classList.contains('on') && !sheetClosing) return 'sheet'; if ($('main') && navStack.length) return 'page'; return $('main') ? 'none' : ''; }
 document.addEventListener('touchstart', e => {
   if (e.touches.length !== 1) { sw = null; return; }
   const t = e.touches[0]; if (t.clientX > EDGE) return;
   const k = swTarget(); if (!k) return;
-  sw = { x0: t.clientX, y0: t.clientY, t0: Date.now(), k: k, dx: 0, on: false };
+  sw = { x0: t.clientX, y0: t.clientY, k: k, x: 0, on: false, s: [] };
 }, { passive: true });
 document.addEventListener('touchmove', e => {
-  if (!sw) return;
+  if (!sw || (sd && sd.on)) return;
   const t = e.touches[0], dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
   if (!sw.on) {
     if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
     if (dx < 10) return;
-    sw.on = true; holdCancel(); const a = document.activeElement; if (a && a.blur) a.blur();
-    sw.el = sw.k === 'sheet' ? $('sheetBox') : sw.k === 'q' ? $('qm') : $('main');
-    sw.el.style.transition = 'none';
+    sw.on = true; sw.base = t.clientX; holdCancel(); const a = document.activeElement; if (a && a.blur) a.blur();
   }
   e.preventDefault();
-  sw.dx = Math.max(0, dx);
-  const x = sw.k === 'none' ? Math.min(40, sw.dx * 0.18) : sw.dx;
-  sw.el.style.transform = 'translateX(' + x + 'px)';
-  if (sw.k === 'sheet') $('sheet').style.background = 'rgba(0,0,0,' + (0.6 * Math.max(0, 1 - sw.dx / innerWidth)).toFixed(3) + ')';
-  if (sw.k === 'page') sw.el.style.opacity = String(Math.max(0.35, 1 - sw.dx / innerWidth * 0.8));
+  const d = Math.max(0, t.clientX - sw.base);
+  sw.x = sw.k === 'none' ? 40 * (1 - Math.exp(-d / 160)) : d;   // nothing to go back to: a little give, then it stops
+  ({ q: qX, sheet: boxX, page: pageX, none: pageX })[sw.k](sw.x); track(sw, sw.x);
 }, { passive: false });
 function swEnd() {
   if (!sw) return;
-  const s = sw; sw = null; if (!s.on) return;
-  const v = s.dx / Math.max(1, Date.now() - s.t0), go = s.k !== 'none' && (s.dx > innerWidth * 0.3 || (v > 0.45 && s.dx > 40));
-  const el = s.el;
-  if (!go) { el.style.transition = 'transform .28s cubic-bezier(.3,1.2,.5,1), opacity .2s'; el.style.transform = ''; el.style.opacity = ''; if (s.k === 'sheet') { $('sheet').style.transition = 'background .2s'; $('sheet').style.background = ''; } return; }
-  el.style.transition = 'transform .2s ease-out, opacity .2s'; el.style.transform = 'translateX(' + innerWidth + 'px)';
-  if (s.k === 'sheet') { $('sheet').style.transition = 'background .2s'; $('sheet').style.background = 'rgba(0,0,0,0)'; }
-  setTimeout(() => {
-    if (s.k === 'q') { $('q').classList.remove('on'); el.style.transition = ''; el.style.transform = ''; return; }
-    if (s.k === 'sheet') { dismiss(); $('sheet').style.transition = ''; return; }
-    /* page: show the previous tab sliding in from the left */
-    el.style.transition = 'none'; el.style.transform = 'translateX(-28%)'; el.style.opacity = '0.4';
-    back();
-    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = 'transform .3s cubic-bezier(.2,.9,.3,1), opacity .25s'; el.style.transform = ''; el.style.opacity = ''; }));
-  }, 190);
+  const g = sw; sw = null; if (!g.on) return;
+  const v = speed(g), step = ({ q: qX, sheet: boxX, page: pageX, none: pageX })[g.k];
+  const go = g.k !== 'none' && ((g.x > innerWidth * 0.3 && v > -0.2) || v > 0.5);
+  if (!go) { spring(g.x, g.k === 'none' ? 0 : v, step); return; }
+  if (g.k === 'q') { animate(g.x, innerWidth, v, qX, () => { $('q').classList.remove('on'); qX(0); }); return; }
+  if (g.k === 'sheet') { dismiss(false, v); return; }
+  animate(g.x, innerWidth, v, pageX, () => {   /* previous tab comes in from the left at the same pace */
+    back(); pageX(-innerWidth * 0.28); animate(-innerWidth * 0.28, 0, 0, pageX, null, true);
+  });
 }
 document.addEventListener('touchend', swEnd);
 document.addEventListener('touchcancel', swEnd);
+
+/* ---- pull a panel down ---- */
+let sd = null;
+$('sheetBox').addEventListener('touchstart', e => {
+  if (e.touches.length !== 1 || sheetClosing) { sd = null; return; }
+  const t = e.touches[0]; sd = { x0: t.clientX, y0: t.clientY, on: false, s: [] };
+}, { passive: true });
+$('sheetBox').addEventListener('touchmove', e => {
+  if (!sd || (sw && sw.on)) return;
+  const b = $('sheetBox'), t = e.touches[0], dx = t.clientX - sd.x0, dy = t.clientY - sd.y0;
+  if (!sd.on) {
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { sd = null; return; }
+    if (b.scrollTop > 0) { sd.y0 = t.clientY; return; }        // content scrolls first; the pull starts once it is at the top
+    if (dy < 6) return;
+    sd.on = true; sd.base = t.clientY; holdCancel(); const a = document.activeElement; if (a && a.blur && b.contains(a)) a.blur();
+  }
+  e.preventDefault();
+  let y = t.clientY - sd.base; if (y < 0) y = -Math.pow(-y, 0.7);   // pulling up resists
+  boxY(y); track(sd, y);
+}, { passive: false });
+function sdEnd() {
+  if (!sd) return;
+  const g = sd; sd = null; if (!g.on) return;
+  const b = $('sheetBox'), y = b._y || 0, v = speed(g);
+  if ((y > b.offsetHeight * 0.25 && v > -0.2) || v > 0.5) dismiss(false, v);
+  else spring(y, v, boxY);
+}
+$('sheetBox').addEventListener('touchend', sdEnd);
+$('sheetBox').addEventListener('touchcancel', sdEnd);
 
 document.addEventListener('pointerdown', holdStart);
 document.addEventListener('pointermove', holdMove);
@@ -1015,7 +1085,7 @@ document.addEventListener('pointerup', holdEnd);
 document.addEventListener('pointercancel', holdCancel);
 document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
 $('q').addEventListener('click', e => { if (e.target.id === 'q') $('q').classList.remove('on'); });
-$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') dismiss(); });
+$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && !sheetClosing) dismiss(); });
 window.addEventListener('online', () => { syncErr = ''; scheduleSync(300); });
 window.addEventListener('offline', () => { syncErr = 'offline'; renderTop(); });
 let openedOn = todayKey();
