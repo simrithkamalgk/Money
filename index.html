@@ -59,7 +59,7 @@ body.dim #sbar{background-color:color-mix(in srgb,var(--bg),#000 55%)}
 #app{position:fixed;top:0;left:0;right:0;height:100vh;height:100dvh;height:var(--app-h,100dvh);display:flex;flex-direction:column;background:var(--bg)}
 #main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;will-change:transform}
 .wrap{padding:calc(var(--st) + 14px) 18px calc(var(--sb) + 110px);max-width:560px;margin:0 auto}
-.page{display:none}.page.on{display:block;animation:fade .16s ease-out}
+.page{display:none}.page.on{display:block}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 
 /* header */
@@ -148,7 +148,7 @@ svg.ch{width:100%;height:110px;display:block;margin-top:12px;color:var(--sub)}
 #vbar{position:absolute;left:0;right:0;bottom:0;z-index:12;display:none;align-items:center;gap:12px;background:var(--bg);border-top:1px solid var(--line);padding:0 14px var(--sb);touch-action:none;-webkit-user-select:none;user-select:none}
 #vbar.on{display:flex}
 .vb-rec{display:flex;align-items:center;gap:8px;font-size:16px;font-variant-numeric:tabular-nums;min-width:62px}
-.vdot{width:10px;height:10px;border-radius:50%;background:var(--faint)}
+.vdot{width:10px;height:10px;border-radius:50%;background:var(--faint);transition:background .2s}
 #vbar.live .vdot{background:var(--bad);animation:blink 1s ease-in-out infinite}
 @keyframes blink{50%{opacity:.25}}
 .vb-mid{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;font-size:14.5px;color:var(--sub);overflow:hidden}
@@ -164,19 +164,22 @@ svg.ch{width:100%;height:110px;display:block;margin-top:12px;color:var(--sub)}
 #vbar.lock .vb-x,#vbar.busy .vb-x,#vbar.lock .vb-ok{display:flex}
 #vbar.busy .vb-rec{display:none}
 .vwave{display:flex;align-items:center;gap:4px;height:28px}
-.vwave i{width:4px;border-radius:2px;background:var(--acc);height:calc(5px + var(--lvl,0) * 22px);transition:height .08s}
-.vwave i:nth-child(2n){height:calc(5px + var(--lvl,0) * 13px)}
-.vwave i:nth-child(3n){height:calc(5px + var(--lvl,0) * 17px)}
-#vbub{position:fixed;z-index:14;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;background:var(--acc);color:var(--accInk);display:none;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.3)}
-#vbub.on{display:flex}
+.vwave i{width:4px;height:26px;border-radius:2px;background:var(--acc);transform:scaleY(calc(.18 + var(--lvl,0) * .82));will-change:transform}
+.vwave i:nth-child(2n){transform:scaleY(calc(.18 + var(--lvl,0) * .5))}
+.vwave i:nth-child(3n){transform:scaleY(calc(.18 + var(--lvl,0) * .66))}
+#vbub{position:fixed;z-index:14;width:72px;height:72px;margin:-36px 0 0 -36px;display:none;pointer-events:none;will-change:transform}
+#vbub.on{display:block}
+#vbub .halo{position:absolute;inset:0;border-radius:50%;background:var(--acc);opacity:.22;will-change:transform}
+#vbub .core{position:absolute;inset:0;border-radius:50%;background:var(--acc);color:var(--accInk);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 24px rgba(0,0,0,.3)}
 #vbub svg{width:28px;height:28px}
-#vlock{position:fixed;z-index:13;width:44px;height:96px;margin-left:-22px;border-radius:22px;background:var(--card2);box-shadow:0 4px 16px rgba(0,0,0,.25);color:var(--sub);display:none;flex-direction:column;align-items:center;justify-content:space-between;padding:12px 0;pointer-events:none;animation:pop .18s ease-out}
+#vlock{position:fixed;z-index:13;width:44px;height:96px;margin-left:-22px;border-radius:22px;background:var(--card2);box-shadow:0 4px 16px rgba(0,0,0,.25);color:var(--sub);display:none;flex-direction:column;align-items:center;justify-content:space-between;padding:12px 0;pointer-events:none;will-change:transform;transition:color .15s}
 #vlock.on{display:flex}
 #vlock svg{width:20px;height:20px}
 #vlock.near{color:var(--acc)}
 #vlock .up{animation:bob 1.2s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-5px)}}
-@keyframes pop{from{opacity:0;transform:translateY(12px)}}
+.mask{-webkit-text-security:disc}
+.pw{position:relative}.pw .link{position:absolute;right:12px;top:50%;transform:translateY(-50%)}.pw input{padding-right:64px}
 
 /* bottom panels */
 .sheet{position:fixed;inset:0;background:var(--dim);z-index:30;display:none;align-items:flex-end}
@@ -277,7 +280,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.5.1';
+const VERSION = '2.6.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -514,7 +517,7 @@ function shell() {
     '<button class="vmic" id="vmic" onclick="if(!event.detail)MD.voice()" aria-label="Hold to speak an entry">' + ic('mic') + '</button></div>' + NAV.slice(2).map(tabBtn).join('') + '</nav>' +
     '<div id="vbar"><button class="vb-x" onclick="MD.vnCancel(\'Cancelled\')" aria-label="Cancel">' + ic('trash') + '</button><div class="vb-rec"><i class="vdot"></i><span id="vbTime">0:00</span></div>' +
     '<div class="vb-mid" id="vbMid"></div><span id="vbSlide">' + ic('back') + 'Slide to cancel</span><button class="vb-ok" onclick="MD.vnDone()" aria-label="Done">' + ic('check') + '</button></div>' +
-    '<div id="vbub">' + ic('mic') + '</div><div id="vlock">' + ic('lock') + ic('up', 'up') + '</div>';
+    '<div id="vbub"><i class="halo"></i><div class="core">' + ic('mic') + '</div></div><div id="vlock">' + ic('lock') + ic('up', 'up') + '</div>';
 }
 const tabBtn = n => '<button data-p="' + n[0] + '" onclick="MD.tab(\'' + n[0] + '\')">' + ic(n[0]) + n[1] + '</button>';
 /* Navigation, like iOS tab apps:
@@ -528,13 +531,25 @@ function tab(p, noHash) {
   navStack = []; viewM = curMonth(); entF = 'All';
   show(p, noHash, 0, same);
 }
-function show(p, noHash, y, smooth) {
+const navIdx = p => NAV.findIndex(n => n[0] === p);
+/* every move between screens slides in from the side it comes from */
+function pageIn(dir) {
+  const el = $('p-' + tabNow); if (!el) return; stopAnims(el);
+  anim(el, [{ opacity: 0, transform: 'translate3d(' + (dir * 30) + 'px,0,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], dir ? 280 : 200);
+}
+let quietNav = false;
+function show(p, noHash, y, smooth, dir) {
+  const old = tabNow;
   tabNow = p;
   document.querySelectorAll('#tabs button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === p));
   document.querySelectorAll('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   if (!noHash) history.replaceState(null, '', '#' + p);
   render();
   const m = $('main'); if (m) { if (smooth && m.scrollTo) m.scrollTo({ top: y || 0, behavior: 'smooth' }); else m.scrollTop = y || 0; }
+  if (old && old !== p && !quietNav) {
+    pageIn(dir != null ? dir : navIdx(p) > navIdx(old) ? 1 : -1);
+    const ico = document.querySelector('#tabs button.on svg'); anim(ico, [{ transform: 'scale(.8)' }, { transform: 'scale(1.12)', offset: 0.55 }, { transform: 'scale(1)' }], 320);
+  }
 }
 /* a link inside a screen: remember exactly where you were so Back returns there */
 function go(p) {
@@ -545,12 +560,12 @@ function canBack() { return navStack.length ? 'link' : hdrMonth && viewM !== cur
 function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
 function back() {
   const k = canBack();
-  if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; show(st.p, false, st.y); }
-  else if (k === 'month') { viewM = curMonth(); render(); }
-  else if (k === 'filter') { entF = 'All'; render(); }
+  if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; show(st.p, false, st.y, false, -1); }
+  else if (k === 'month') { viewM = curMonth(); render(); if (!quietNav) pageIn(1); }
+  else if (k === 'filter') { entF = 'All'; render(); if (!quietNav) pageIn(0); }
 }
 function firstMonth() { return D && D.since ? D.since.slice(0, 7) : curMonth(); }
-function month(k) { const n = addMonths(viewM, k); if (n < firstMonth() || n > curMonth()) return; viewM = n; render(); }
+function month(k) { const n = addMonths(viewM, k); if (n < firstMonth() || n > curMonth()) return; viewM = n; render(); pageIn(k > 0 ? 1 : -1); }
 function header(title, opts) {
   opts = opts || {}; hdrMonth = !!opts.month;
   const st = !navigator.onLine || (syncErr && syncErr !== 'timeout') ? 'off' : Q.length ? 'pend' : '';
@@ -1075,7 +1090,7 @@ function vnDown(e, b) {
   const s = VN = { engine: engine, pid: e.pointerId, x0: e.clientX, y0: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, t0: performance.now(), live: 0, lvl: 0,
     spoke: false, locked: false, dx: 0, dy: 0, chunks: [], text: '' };
   vAt = new Date().toISOString();
-  vnUI('hold'); buzz(12);
+  s.lv = 0; vnUI('hold'); buzz(12); requestAnimationFrame(() => vnLoop(s));
   s.timer = setInterval(vnTick, 200);
   if (engine === 'gem') vnMic(s); else vnSR(s);
 }
@@ -1083,8 +1098,8 @@ function vnMove(e) {
   const s = VN; if (!s || s.done || s.locked || e.pointerId !== s.pid) return;
   let dx = Math.min(0, e.clientX - s.x0), dy = Math.min(0, e.clientY - s.y0);
   if (-dx > -dy) dy = 0; else dx = 0;                     // one direction at a time
-  s.dx = dx; s.dy = dy; vnBub();
-  if (-dx > VN_CANCEL) vnCancel('Cancelled');
+  s.dx = dx; s.dy = dy;                                   // drawn on the next frame by vnLoop
+  if (-dx > VN_CANCEL) vnCancel('Cancelled', 'left');
   else if (-dy > VN_LOCK) vnLock();
 }
 function vnUp(e) {
@@ -1093,8 +1108,8 @@ function vnUp(e) {
   if (performance.now() - s.t0 < VN_MIN) { vnCancel(''); toast('Hold to talk, let go to add. Slide up to lock'); return; }
   vnFinish();
 }
-function vnLock() { const s = VN; if (!s || s.locked) return; s.locked = true; s.dx = s.dy = 0; buzz(10); vnUI('lock'); }
-function vnCancel(msg) { const s = VN; if (!s) return; if (!s.live) s.early = true; vnEnd(s); if (msg) toast(msg); buzz(8); }
+function vnLock() { const s = VN; if (!s || s.locked) return; s.locked = true; buzz(10); vnUI('lock'); }
+function vnCancel(msg, how) { const s = VN; if (!s) return; if (!s.live) s.early = true; vnEnd(s, how); if (msg) toast(msg); buzz(8); }
 function vnDone() { vnFinish(); }
 /* Gemini: record with the phone's mic */
 async function vnMic(s) {
@@ -1128,7 +1143,7 @@ function vnLevel(s) {
   if (now - s.live < 250) s.floor = Math.min(s.floor, Math.max(rms, 0.002));
   const thr = Math.max(0.015, Math.min(s.floor, 0.02) * 3);
   if (rms > thr) { s.loudMs += dt; s.quiet = now; if (s.loudMs > 120) s.spoke = true; }
-  s.lvl = Math.min(1, rms * 10); vnLvl();
+  s.lvl = Math.min(1, rms * 10);
   if (s.locked && s.spoke && now - s.quiet > VN_PAUSE) { vnFinish(); return; }
   s.raf = requestAnimationFrame(() => vnLevel(s));
 }
@@ -1138,7 +1153,7 @@ function vnSR(s) {
   try { r = new SR(); r.lang = 'en-IN'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1; } catch (e) { vnEnd(s); voice(); return; }
   s.rec = r;
   r.onstart = () => { if (VN !== s || s.done) return; s.live = performance.now(); vnUI(s.locked ? 'lock' : 'hold'); buzz(6); };
-  r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; s.text = t; if (t.trim()) { s.spoke = true; s.lvl = 0.6; vnLvl(); } if (s.locked) vnUI('lock'); };
+  r.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; s.text = t; if (t.trim()) { s.spoke = true; s.lvl = 0.6; setTimeout(() => { s.lvl = 0.15; }, 160); } if (s.locked) vnUI('lock'); };
   r.onerror = ev => { s.err = ev.error;
     if ((ev.error === 'not-allowed' || ev.error === 'service-not-allowed') && VN === s) { vnEnd(s); voice({ msg: 'Voice is blocked here. Use the 🎙 on your keyboard instead.' }); } };
   r.onend = () => { s.ended = true; if (s.onend) s.onend(); else if (VN === s && s.locked && !s.done) vnFinish(); };
@@ -1162,13 +1177,13 @@ function vnFinish() {
   }
 }
 /* throw it all away and switch the mic off */
-function vnEnd(s) {
+function vnEnd(s, how) {
   if (!s) return;
   s.done = true; clearInterval(s.timer); cancelAnimationFrame(s.raf);
   if (s.mr && s.mr.state !== 'inactive') { s.onstop = null; try { s.mr.stop(); } catch (e) {} }
   if (s.rec && !s.ended) { s.onend = null; try { s.rec.abort(); } catch (e) {} }
   if (!s.off) { s.off = true; micOff(s.stream, s.ac); }
-  if (VN === s) { VN = null; vnUI('off'); }
+  if (VN === s) { VN = null; vnUI('off', how, s); }
 }
 async function vnSend(s) {
   if (s.sent) return; s.sent = true;
@@ -1209,27 +1224,73 @@ function vnTick() {
   if (el) el.textContent = Math.floor(ms / 60000) + ':' + pad(Math.floor(ms / 1000) % 60);
   if (ms > VN_MAX) vnFinish();
 }
-function vnUI(m) {
+/* ---- how it looks: one frame loop draws the finger-following bubble; everything that appears or
+   leaves is animated (Web Animations, transform + opacity only, so it stays smooth on the phone) ---- */
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+function anim(el, kf, ms, o) { if (!el || !el.animate || reduceMo()) return null; return el.animate(kf, Object.assign({ duration: ms, easing: EASE, fill: 'backwards' }, o || {})); }
+function stopAnims() { for (let i = 0; i < arguments.length; i++) { const e = arguments[i]; if (e && e.getAnimations) e.getAnimations().forEach(a => a.cancel()); } }
+function vnLoop(s) {
+  if (VN !== s || s.done) return;
+  s.lv += (s.lvl - s.lv) * (s.lvl > s.lv ? 0.35 : 0.12);    // smoothed level: quick to rise, slow to fall
+  const bar = $('vbar'); bar.style.setProperty('--lvl', s.lv.toFixed(3));
+  if (!s.locked) {
+    const bub = $('vbub'), p = Math.min(1, -s.dy / VN_LOCK), c = Math.min(1, -s.dx / VN_CANCEL);
+    bub.style.transform = 'translate3d(' + s.dx + 'px,' + s.dy + 'px,0)';
+    bub.firstChild.style.transform = 'scale(' + (1 + s.lv * 0.85).toFixed(3) + ')';
+    const sl = $('vbSlide'); sl.style.transform = 'translate3d(' + (s.dx * 0.6) + 'px,0,0)'; sl.style.opacity = (1 - c * 0.85).toFixed(2);
+    const lk = $('vlock'); lk.style.transform = 'translate3d(0,' + (-p * 12) + 'px,0) scale(' + (1 + p * 0.06).toFixed(3) + ')'; lk.classList.toggle('near', p > 0.5);
+  }
+  requestAnimationFrame(() => vnLoop(s));
+}
+function vnUI(m, how, done) {
   const bar = $('vbar'), bub = $('vbub'), lk = $('vlock'), s = VN; if (!bar) return;
-  bar.className = m === 'off' ? '' : 'on ' + m + (s && s.live ? ' live' : '');
-  if (m === 'off') { bub.classList.remove('on'); lk.classList.remove('on'); bar.style.removeProperty('--lvl'); return; }
+  const prev = bar.dataset.m || 'off'; bar.dataset.m = m;
+  if (m === 'off') { vnOut(how || 'fade', done || {}); return; }
+  if (prev === 'off') { stopAnims(bar, bub, lk, bub.lastChild, $('vbSlide')); bar.style.pointerEvents = ''; }
+  bar.className = 'on ' + m + (s && s.live ? ' live' : '');
   const tb = $('tabs'); if (tb) bar.style.height = tb.offsetHeight + 'px';
   if (m === 'hold' && !s.live) $('vbTime').textContent = '0:00';
-  const hold = m === 'hold';
-  bub.classList.toggle('on', hold); lk.classList.toggle('on', hold);
-  if (hold) { bub.style.left = lk.style.left = s.cx + 'px'; bub.style.top = s.cy + 'px'; lk.style.top = (s.cy - 36 - 16 - 96) + 'px'; $('vbSlide').style.right = (innerWidth - s.cx + 46) + 'px'; bar.style.setProperty('--recx', (s.cx + 48) + 'px'); vnBub(); }
-  const mid = $('vbMid');
-  if (m === 'busy') mid.innerHTML = '<span class="spin"></span>&nbsp; Understanding…';
-  else if (m === 'lock') mid.innerHTML = s.text ? '<span class="vtxt">' + esc(s.text) + '</span>' : '<span class="vwave">' + '<i></i>'.repeat(9) + '</span>';
-  else mid.innerHTML = '';
+  if (m === 'hold' && prev !== 'hold') {
+    bub.style.left = lk.style.left = s.cx + 'px'; bub.style.top = s.cy + 'px'; lk.style.top = (s.cy - 36 - 16 - 96) + 'px';
+    $('vbSlide').style.right = (innerWidth - s.cx + 46) + 'px'; bar.style.setProperty('--recx', (s.cx + 48) + 'px');
+    bub.style.transform = 'translate3d(0,0,0)'; bub.firstChild.style.transform = ''; lk.style.transform = ''; lk.classList.remove('near');
+    $('vbSlide').style.transform = ''; $('vbSlide').style.opacity = '';
+    bub.classList.add('on'); lk.classList.add('on');
+    anim(bub.lastChild, [{ transform: 'scale(.45)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], 280, { easing: 'cubic-bezier(.3,1.45,.5,1)' });
+    anim(lk, [{ opacity: 0, transform: 'translate3d(0,18px,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], 260, { delay: 70 });
+    anim($('vbSlide'), [{ opacity: 0, transform: 'translate3d(24px,0,0)' }, { opacity: 1, transform: 'translate3d(0,0,0)' }], 240, { delay: 40 });
+  } else if (prev === 'hold' && m !== 'hold') bubOut(m === 'lock' ? 'lock' : 'send', s);
+  if (prev === 'off') anim(bar, [{ opacity: 0, transform: 'translate3d(0,14px,0)' }, { opacity: 1, transform: 'none' }], 200);
+  const mid = $('vbMid'), key = m + '|' + (m === 'lock' ? (s.text || '') : '');
+  if (mid.dataset.k !== key) {
+    const modeChange = (mid.dataset.k || '').split('|')[0] !== m;
+    mid.dataset.k = key;
+    mid.innerHTML = m === 'busy' ? '<span class="spin"></span>&nbsp; Understanding…' : m === 'lock' ? (s.text ? '<span class="vtxt">' + esc(s.text) + '</span>' : '<span class="vwave">' + '<i></i>'.repeat(9) + '</span>') : '';
+    if (modeChange && prev !== 'off') {
+      anim(mid, [{ opacity: 0, transform: 'translate3d(0,8px,0)' }, { opacity: 1, transform: 'none' }], 220);
+      if (prev === 'hold') bar.querySelectorAll(m === 'lock' ? '.vb-x,.vb-ok' : '.vb-x').forEach(b => anim(b, [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'scale(1)' }], 260, { easing: 'cubic-bezier(.3,1.4,.5,1)' }));
+    }
+  }
 }
-function vnBub() {
-  const s = VN; if (!s) return;
-  $('vbub').style.transform = 'translate(' + s.dx + 'px,' + s.dy + 'px) scale(' + (1 + s.lvl * 0.25).toFixed(3) + ')';
-  const sl = $('vbSlide'); sl.style.transform = 'translateX(' + (s.dx * 0.6) + 'px)'; sl.style.opacity = (1 - Math.min(1, -s.dx / VN_CANCEL) * 0.8).toFixed(2);
-  $('vlock').classList.toggle('near', -s.dy > VN_LOCK * 0.5);
+/* the bubble leaves: flies off left (cancel), up into the lock, or shrinks away (sent) */
+function bubOut(kind, s) {
+  const bub = $('vbub'), lk = $('vlock'); if (!bub.classList.contains('on')) return;
+  const dx = (s && s.dx) || 0, dy = (s && s.dy) || 0, from = bub.style.transform || 'translate3d(0,0,0)';
+  const to = kind === 'left' ? 'translate3d(' + (dx - 120) + 'px,' + dy + 'px,0) scale(.3)' : kind === 'lock' ? 'translate3d(0,' + (-(VN_LOCK + 44)) + 'px,0) scale(.3)' : 'translate3d(' + dx + 'px,' + dy + 'px,0) scale(.55)';
+  stopAnims(bub, lk, bub.lastChild);
+  const a = anim(bub, [{ transform: from, opacity: 1 }, { transform: to, opacity: 0 }], kind === 'left' ? 260 : 220, { fill: 'forwards', easing: kind === 'left' ? 'cubic-bezier(.3,.6,.3,1)' : EASE });
+  anim(lk, [{ opacity: 1, transform: lk.style.transform || 'none' }, { opacity: 0, transform: kind === 'lock' ? 'translate3d(0,-14px,0) scale(.8)' : 'translate3d(0,16px,0)' }], 200, { fill: 'forwards' });
+  if (kind === 'left') anim($('vbSlide'), [{ opacity: $('vbSlide').style.opacity || 1 }, { opacity: 0 }], 160, { fill: 'forwards' });
+  const fin = () => { bub.classList.remove('on'); lk.classList.remove('on'); stopAnims(bub, lk, $('vbSlide')); };
+  if (a) a.finished.then(fin, () => {}); else fin();
 }
-function vnLvl() { const s = VN; if (!s) return; $('vbar').style.setProperty('--lvl', s.lvl.toFixed(2)); if (!s.locked) vnBub(); }
+function vnOut(kind, s) {
+  const bar = $('vbar'); bar.style.pointerEvents = 'none';
+  bubOut(kind === 'left' ? 'left' : 'send', s);
+  const a = anim(bar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translate3d(0,14px,0)' }], 220, { fill: 'forwards', delay: kind === 'left' ? 90 : 0 });
+  const fin = () => { if (bar.dataset.m !== 'off') return; bar.className = ''; bar.style.pointerEvents = ''; bar.style.removeProperty('--lvl'); $('vbMid').dataset.k = ''; stopAnims(bar); };
+  if (a) a.finished.then(fin, () => {}); else fin();
+}
 /* leaving the app (or a call) always stops recording and frees the mic */
 function micAway() {
   if (VN && !VN.done) { vnLeft = !!VN.live; vnEnd(VN); }
@@ -1418,13 +1479,34 @@ function settings() {
     (canEdit ? '<button class="btn mt" onclick="MD.saveSettings()">Save</button>' : '<div class="hint">Update the sheet code to 1.1.0 to change these here.</div>');
   const about = '<div class="small" style="margin-bottom:10px">App ' + VERSION + ' · sheet code ' + esc(D.version || '?') + '<br>Voice: ' + (gem === true ? 'Gemini' : gem === false ? 'on the phone (add GEMINI_KEY in Apps Script to use Gemini) <button class="link" onclick="MD.retryGem()">Retry</button>' : 'Gemini when set up, otherwise the phone') + '</div>' +
     '<div class="btns"><button class="btn" onclick="MD.reloadApp()">Reload</button><button class="btn" style="color:var(--bad)" onclick="MD.disconnect()">Disconnect</button></div>';
+  const dep = ((cfg.url || '').match(/\/s\/([^/]+)/) || [0, ''])[1];
+  const conn = '<div class="f-l" style="margin-top:4px">Web app link (ends in /exec)</div><input class="f" id="cUrl" value="' + esc(cfg.url) + '" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">' +
+    '<div class="f-l">App key</div><div class="pw"><input class="f mask" id="cKey" value="' + esc(cfg.key) + '" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"><button class="link" onclick="MD.peek(this)">Show</button></div>' +
+    '<button class="btn mt" id="cSave" onclick="MD.saveConn()">Test and save</button><div class="small mt">Paste the new link here if you make a new deployment. Both stay on this phone only.</div>';
   sheet('<h2>Settings</h2><div class="card tight">' +
     '<div class="row"><div class="t"><b>Look</b></div><div class="seg mini" id="segT">' + [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(t => '<button class="' + (m === t[0] ? 'on' : '') + '" onclick="MD.setTheme(\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div></div>' +
     '<div class="row"><div class="t"><b>Sync</b><small>' + st + '</small></div><button class="act" onclick="MD.sync(true)">Sync now</button></div>' +
     fold('Your numbers', inr(S.income) + ' a month · save ' + pct(S.savingsTarget), nums, false) +
+    fold('Sheet connection', 'Linked · …' + esc(dep.slice(-6)), conn, false) +
     (D.sheetUrl ? '<a class="row" href="' + esc(D.sheetUrl) + '" target="_blank" rel="noopener"><div class="t"><b>Open the sheet</b></div>' + ic('next', 'go') + '</a>' : '') +
     fold('About', 'Version ' + VERSION, about, false) + '</div>' +
     (syncErr && syncErr !== 'offline' && syncErr !== 'timeout' ? '<div class="hint">' + esc(syncErr) + '</div>' : ''), 'settings');
+}
+function peek(b) { const i = $('cKey'); const on = i.classList.toggle('mask'); b.textContent = on ? 'Show' : 'Hide'; }
+async function saveConn() {
+  const u = val('cUrl'), k = val('cKey'), b = $('cSave');
+  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(u)) { toast('That isn\'t an Apps Script web app link (…/exec)', true); return; }
+  if (k.length < 8) { toast('The key looks too short', true); return; }
+  if (u === cfg.url && k === cfg.key) { toast('No changes'); return; }
+  const old = cfg; cfg = { url: u, key: k };
+  b.disabled = true; b.innerHTML = '<span class="spin"></span>&nbsp; Testing';
+  try {
+    const j = await api({ action: 'ping' }, 30000);
+    LS.set('md_cfg', cfg); syncErr = ''; closeSheet(); toast('Connected · sheet code ' + (j.version || '?')); scheduleSync(100);
+  } catch (e) {
+    cfg = old; b.disabled = false; b.textContent = 'Test and save';
+    toast(e.name === 'AbortError' ? 'No reply from that link. Nothing changed' : String(e.message || e) + ' Nothing changed', true);
+  }
 }
 function saveSettings() {
   const S = D.settings, ch = [['income', val('sInc'), 1], ['savingsTarget', val('sSav'), 100], ['wantsCap', val('sWant'), 100], ['efMonths', val('sEf'), 1]];
@@ -1519,7 +1601,7 @@ function swEnd() {
   if (!go) { spring(g.x, g.k === 'none' ? 0 : v, step); return; }
   if (g.k === 'q') { animate(g.x, innerWidth, v, qX, () => { $('q').classList.remove('on'); qX(0); }); return; }
   if (g.k === 'sheet') { dismiss(false, v); return; }
-  animate(g.x, innerWidth, v, pageX, () => { back(); pageX(-innerWidth * 0.25); animate(-innerWidth * 0.25, 0, 0, pageX, null, true); });
+  animate(g.x, innerWidth, v, pageX, () => { quietNav = true; back(); quietNav = false; pageX(-innerWidth * 0.25); animate(-innerWidth * 0.25, 0, 0, pageX, null, true); });
 }
 document.addEventListener('touchend', swEnd); document.addEventListener('touchcancel', swEnd);
 $('sheetBox').addEventListener('touchstart', e => { if (e.touches.length !== 1 || sheetClosing) { sd = null; return; } const t = e.touches[0]; sd = { x0: t.clientX, y0: t.clientY, on: false, s: [] }; }, { passive: true });
@@ -1567,7 +1649,7 @@ function start() {
   scheduleSync(200);
 }
 window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
-  settings, saveSettings, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
+  settings, saveSettings, saveConn, peek, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);
 document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold],#vmic,#vbar')) e.preventDefault(); });
