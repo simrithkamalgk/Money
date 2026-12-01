@@ -179,6 +179,8 @@ svg.ch{width:100%;height:110px;display:block;margin-top:12px;color:var(--sub)}
 #vlock .up{animation:bob 1.2s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-5px)}}
 .mask{-webkit-text-security:disc}
+.mrow{display:flex;align-items:center;border-top:1px solid var(--line)}.mrow:first-child{border-top:0}
+.mrow .row{flex:1;min-width:0;border:0}.mx{flex:none;width:40px;height:40px;margin-right:-6px;display:flex;align-items:center;justify-content:center;color:var(--faint)}.mx svg{width:18px;height:18px}
 .pw{position:relative}.pw .link{position:absolute;right:12px;top:50%;transform:translateY(-50%)}.pw input{padding-right:64px}
 
 /* bottom panels */
@@ -791,8 +793,10 @@ function closeSheet(instant, v) {
 function done() { if (curSheet === 'add') LS.set('md_draft', null); else if (curSheet) { const d = LS.get('md_drafts', {}); delete d[curSheet]; LS.set('md_drafts', d); } closeSheet(); }
 function dismiss(instant, v) {
   stopAll();
+  if (curSheet === 'mone' && M) { F = null; manySheet(); return; }                   // back to the list of entries
+  if (curSheet === 'many') { M = null; closeSheet(instant, v); toast('Not saved'); return; }
   if (curSheet === 'add' && F && !F.id) { readForm(); const dr = Object.assign({}, F); delete dr.heard; delete dr.missing; delete dr.via; LS.set('md_draft', (F.amt || F.note) ? dr : null); }
-  else if (curSheet && curSheet !== 'add' && curSheet !== 'edit' && curSheet !== 'settings') {
+  else if (curSheet && ['add', 'edit', 'settings', 'many', 'mone'].indexOf(curSheet) < 0) {
     const vals = {}; $('sheetBox').querySelectorAll('input[id]').forEach(e => { if (e.value !== '' && e.value !== e.defaultValue) vals[e.id] = e.value; });
     const d = LS.get('md_drafts', {}); if (Object.keys(vals).length) d[curSheet] = vals; else delete d[curSheet]; LS.set('md_drafts', d);
   }
@@ -848,7 +852,7 @@ function formSheet() {
   const modes = modesFor(F.type);
   if (F.mode && modes.indexOf(F.mode) < 0) F.mode = defaultMode(F.type);
   const dateIsOther = F.date !== todayKey() && F.date !== yKey();
-  sheet((F.id ? '<h2>Edit entry</h2>' : '<div class="hrow"><h2>Add</h2><button class="speak" onclick="MD.voice()">' + ic('mic') + 'Speak</button></div>') +
+  sheet((F.multi != null ? '<h2>Entry ' + (F.multi + 1) + ' of ' + M.items.length + '</h2>' : F.id ? '<h2>Edit entry</h2>' : '<div class="hrow"><h2>Add</h2><button class="speak" onclick="MD.voice()">' + ic('mic') + 'Speak</button></div>') +
     (F.heard && !F.id ? '<div class="heard">Heard <b>“' + esc(F.heard) + '”</b>' + (F.missing ? '. ' + esc(F.missing) : '. Check it and save.') + (F.via ? ' <span class="via">· Gemini</span>' : '') + '</div>' : '') +
     (F.restored && !F.id ? '<div class="draft"><span>Picked up where you left off</span><button onclick="MD.forget()">Start over</button></div>' : '') +
     '<div class="seg">' + TYPES.map(t => '<button class="' + (F.type === t[0] ? 'on' : '') + '" onclick="MD.fset(\'type\',\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div>' +
@@ -862,7 +866,7 @@ function formSheet() {
     '<div class="f-l">Note</div><input class="f" id="fNote" placeholder="Optional" value="' + esc(F.note) + '" autocomplete="off">' +
     '<div id="fHint"></div>' +
     (F.id ? '<button class="btn ghost mt" onclick="MD.del(\'' + esc(F.id) + '\')">Delete this entry</button>' : '') +
-    '<div class="sbtn"><button class="btn pri" id="fSave" onclick="MD.fsave()">' + (F.id ? 'Save changes' : 'Save') + '</button></div>', F.id ? 'edit' : 'add');
+    '<div class="sbtn"><button class="btn pri" id="fSave" onclick="MD.fsave()">' + (F.multi != null ? 'Done' : F.id ? 'Save changes' : 'Save') + '</button></div>', F.multi != null ? 'mone' : F.id ? 'edit' : 'add');
   hint();
 }
 function famt(v) { F.amt = v.replace(/[^0-9.]/g, ''); hint(); }
@@ -896,6 +900,7 @@ function fsave() {
   if (!(amt > 0)) { toast('Enter an amount', true); return; }
   if (!F.cat) { toast('Pick ' + ({ Expense: 'a category', Income: 'a source', Savings: 'where it goes', EMI: 'the loan', 'Card Payment': 'the card' }[F.type]), true); return; }
   if (F.mode) LS.set('md_mode_' + F.type, F.mode);
+  if (F.multi != null && M) { M.items[F.multi] = { type: F.type, amount: amt, cat: F.cat, mode: F.mode, date: F.date, note: F.note }; F = null; manySheet(); return; }
   if (F.id) { queue({ action: 'editTxn', cid: F.id, fields: { date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note } }); done(); toast('Updated'); return; }
   const before = wealth(), f = Object.assign({}, F, { amt: amt });
   queue({ action: 'addTxn', cid: 't' + uid(), date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note, at: F.at || new Date().toISOString() });
@@ -982,11 +987,11 @@ async function understand(blob) {
     gem = true; LS.set('md_gem', true);
     if (curSheet !== 'voice') return;
     if (!j.transcript && !(j.entry && j.entry.amount)) { vstate('Didn\'t catch that. Tap the mic and try again.'); return; }
-    fillFrom(j.entry || {}, j.transcript || '', j.model);
+    fillAll(j, j.transcript || '');
   } catch (e) {
     const msg = String(e.message || e);
     if (/NO_GEMINI_KEY/.test(msg)) { gem = false; LS.set('md_gem', false); vstate('Gemini isn\'t set up in the sheet yet, so the phone is listening instead.'); if (SR) listen(); else dictateHint(); return; }
-    if (/Unknown action/.test(msg)) { gem = false; LS.set('md_gem', false); vstate('Update the sheet code to 1.3.0 for Gemini. Using the phone\'s voice for now.'); if (SR) listen(); else dictateHint(); return; }
+    if (/Unknown action/.test(msg)) { gem = false; LS.set('md_gem', false); vstate('Update the sheet code to 1.4.0 for Gemini. Using the phone\'s voice for now.'); if (SR) listen(); else dictateHint(); return; }
     vstate(esc(e.name === 'AbortError' ? 'Gemini took too long.' : msg) + ' Tap the mic to try again, or type it.');
   }
 }
@@ -1043,17 +1048,27 @@ function vtoggle() {
 async function vgo() {
   const t = val('vText'); if (!t) { toast('Say or type the amount and what it was for', true); return; }
   stopAll();
-  const p = parseSpeech(t);
-  if ((!p.amount || !p.cat) && navigator.onLine && gem !== false && cfg) {
+  const ps = parseMany(t);
+  if (ps.some(p => !p.amount || !p.cat) && navigator.onLine && gem !== false && cfg) {
     vstate('<span class="spin"></span>&nbsp; Understanding…', 'busy');
-    try { const j = await api({ action: 'voice', text: t, today: todayKey() }, 30000); gem = true; LS.set('md_gem', true); if (curSheet === 'voice') { fillFrom(j.entry || {}, t, j.model); return; } }
+    try { const j = await api({ action: 'voice', text: t, today: todayKey() }, 30000); gem = true; LS.set('md_gem', true); if (curSheet === 'voice') { fillAll(j, t); return; } }
     catch (e) { if (/NO_GEMINI_KEY|Unknown action/.test(String(e.message))) { gem = false; LS.set('md_gem', false); } }
     if (curSheet !== 'voice') return;
   }
-  openHeard(p, t, '');
+  openMany(ps, t, '');
 }
 /* check Gemini's answer against this sheet's own lists before showing it */
-function fillFrom(e, heard, model) {
+/* Gemini's answer: one entry per amount said. Older sheet code (1.3) sends only one entry; then the
+   phone splits the words itself when it can see several complete entries in them. */
+function fillAll(j, heard) {
+  let list = Array.isArray(j.entries) && j.entries.length ? j.entries : [j.entry || {}];
+  let items = list.map(toItem);
+  if (!Array.isArray(j.entries) && heard) { const loc = parseMany(heard); if (loc.length > 1 && loc.every(p => p.amount && p.cat)) items = loc; }
+  if (items.length > 1) items = items.filter(p => p.amount > 0 || p.cat);
+  openMany(items, heard, j.model);
+}
+function fillFrom(e, heard, model) { openHeard(toItem(e), heard, model); }
+function toItem(e) {
   const type = TYPES.some(x => x[0] === e.type) ? e.type : 'Expense';
   const p = { type: type, amount: Math.round(n0(e.amount) * 100) / 100, cat: '', mode: '', date: todayKey(), note: String(e.note || '').slice(0, 40) };
   const opts = type === 'Expense' ? D.budget.map(b => b.cat) : type === 'Income' ? D.lists.income : type === 'Savings' ? D.lists.savings : type === 'EMI' ? loansNow().filter(l => l.leftNow > 0).map(l => l.name) : D.cards.map(c => c.name);
@@ -1062,7 +1077,44 @@ function fillFrom(e, heard, model) {
   if (type === 'EMI' && p.cat && !p.amount) { const l = D.loans.find(x => x.name === p.cat); if (l) p.amount = n0(l.emi); }
   if (e.mode && (D.lists.modes || []).indexOf(e.mode) >= 0 && MODE_RULE[type](e.mode)) p.mode = e.mode;
   if (/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') && e.date <= todayKey() && e.date >= addDays(todayKey(), -60)) p.date = e.date;
-  openHeard(p, heard, model);
+  return p;
+}
+function openMany(items, heard, model) {
+  if (!items.length) items = [{ type: 'Expense', amount: 0, cat: '', mode: '', date: todayKey(), note: '' }];
+  if (items.length === 1) { openHeard(items[0], heard, model); return; }
+  M = { items: items.map(p => Object.assign({}, p, { mode: p.mode || defaultMode(p.type) })), heard: heard, via: model || '', at: vAt };
+  manySheet();
+}
+/* ---- several entries heard at once: check the list, tap one to change it, save them all ---- */
+let M = null;
+function manySheet() {
+  closeSheet(true);
+  const its = M.items, bad = its.filter(p => !(p.amount > 0) || !p.cat).length, tot = its.reduce((a, p) => a + (n0(p.amount) || 0), 0);
+  const row = (p, i) => { const sub = [p.type === 'Expense' ? '' : TNAME[p.type], p.mode, dLabel(p.date), p.note].filter(Boolean).join(' · ');
+    const miss = !(p.amount > 0) ? 'Add the amount' : !p.cat ? 'Pick the ' + PICK_LABEL[p.type].toLowerCase() : '';
+    return '<div class="mrow"><div class="row tap" onclick="MD.medit(' + i + ')"><div class="t"><b>' + (p.cat ? esc(p.cat) : '<span class="warn">' + esc(miss) + '</span>') + '</b><small>' + esc(sub) + '</small></div>' +
+      '<div class="a' + (p.type === 'Income' ? ' ok' : '') + '">' + (p.amount > 0 ? (p.type === 'Income' ? '+' : '') + inr(p.amount) : '<span class="warn">₹ ?</span>') + '</div></div>' +
+      '<button class="mx" onclick="MD.mdel(' + i + ')" aria-label="Remove">' + ic('close') + '</button></div>'; };
+  sheet('<h2>' + its.length + ' entries</h2>' +
+    (M.heard ? '<div class="heard">Heard <b>“' + esc(M.heard) + '”</b>. ' + (bad ? 'Fix the one' + (bad > 1 ? 's' : '') + ' marked, then save.' : 'Check them and save.') + (M.via ? ' <span class="via">· Gemini</span>' : '') + '</div>' : '') +
+    '<div class="card tight mlist">' + its.map(row).join('') + '</div><div class="small mt">Tap one to change it. × removes it.</div>' +
+    '<div class="sbtn"><button class="btn pri" onclick="MD.msave()"' + (bad ? ' disabled' : '') + '>Save ' + (its.length === 2 ? 'both' : 'all ' + its.length) + ' · ' + inr(tot) + '</button></div>', 'many');
+}
+function medit(i) {
+  const p = M.items[i]; moreCats = false;
+  F = { id: null, multi: i, type: p.type, amt: p.amount ? String(p.amount) : '', cat: p.cat || '', mode: p.mode || defaultMode(p.type), date: p.date, note: p.note || '' };
+  closeSheet(true); formSheet();
+}
+function mdel(i) { M.items.splice(i, 1); if (M.items.length === 1) { const p = M.items[0]; M = null; openHeard(p, '', ''); return; } manySheet(); }
+function msave() {
+  const its = M.items; if (its.some(p => !(p.amount > 0) || !p.cat)) return;
+  const before = wealth(), at = M.at || new Date().toISOString();
+  its.forEach((p, i) => { if (p.mode) LS.set('md_mode_' + p.type, p.mode);
+    queue({ action: 'addTxn', cid: 't' + uid() + i, date: p.date, type: p.type, category: p.cat, amount: Math.round(n0(p.amount) * 100) / 100, mode: p.mode, note: p.note, at: at }); });
+  const n = its.length, tot = its.reduce((a, p) => a + n0(p.amount), 0); M = null; done();
+  const c = calc(curMonth()), sp = its.some(p => p.type === 'Expense' && p.date === todayKey());
+  toast('Saved ' + n + ' entries · ' + inr(tot) + (sp ? (c.safeToday >= 0 ? ' · ' + inr(c.safeToday) + ' still safe today' : ' · ' + inr(-c.safeToday) + ' over today') : ''));
+  void before;
 }
 function openHeard(p, heard, model) {
   closeSheet(true);
@@ -1200,12 +1252,12 @@ async function vnSend(s) {
     if (VN !== s) return;                                   // cancelled while it was being understood
     vnEnd(s);
     if (!j.transcript && !(j.entry && j.entry.amount)) { toast('Couldn\'t make that out. Try again', true); return; }
-    fillFrom(j.entry || {}, j.transcript || '', j.model);
+    fillAll(j, j.transcript || '');
   } catch (e) {
     if (VN !== s) return; vnEnd(s);
     const m = String(e.message || e);
     if (/NO_GEMINI_KEY/.test(m)) { gem = false; LS.set('md_gem', false); voice({ msg: 'Gemini isn\'t set up in the sheet yet. Hold 🎙 again to use the phone\'s voice, or type it here.' }); return; }
-    if (/Unknown action/.test(m)) { gem = false; LS.set('md_gem', false); voice({ msg: 'Update the sheet code to 1.3.0 for Gemini. Hold 🎙 again to use the phone\'s voice, or type it here.' }); return; }
+    if (/Unknown action/.test(m)) { gem = false; LS.set('md_gem', false); voice({ msg: 'Update the sheet code to 1.4.0 for Gemini. Hold 🎙 again to use the phone\'s voice, or type it here.' }); return; }
     voice({ msg: (e.name === 'AbortError' ? 'Gemini took too long.' : esc(m)) + ' Type it here, or try again.' });
   }
 }
@@ -1214,13 +1266,13 @@ async function vnText(s) {
   if (VN !== s) return;
   const t = (s.text || '').trim();
   if (!t) { vnEnd(s); toast(NOTHING); return; }
-  const p = parseSpeech(t);
-  if ((!p.amount || !p.cat) && navigator.onLine && gem !== false && cfg) {
-    try { const j = await api({ action: 'voice', text: t, today: todayKey() }, 20000); gem = true; LS.set('md_gem', true); if (VN !== s) return; vnEnd(s); fillFrom(j.entry || {}, t, j.model); return; }
+  const ps = parseMany(t);
+  if (ps.some(p => !p.amount || !p.cat) && navigator.onLine && gem !== false && cfg) {
+    try { const j = await api({ action: 'voice', text: t, today: todayKey() }, 20000); gem = true; LS.set('md_gem', true); if (VN !== s) return; vnEnd(s); fillAll(j, t); return; }
     catch (e) { if (/NO_GEMINI_KEY|Unknown action/.test(String(e.message))) { gem = false; LS.set('md_gem', false); } }
     if (VN !== s) return;
   }
-  vnEnd(s); openHeard(p, t, '');
+  vnEnd(s); openMany(ps, t, '');
 }
 function vnTick() {
   const s = VN; if (!s || s.done) return;
@@ -1358,6 +1410,26 @@ function bestOf(t, names, extra) {
     const sc = scoreWords(t, nameWords(n)) * 2 + scoreWords(t, phr) + (extra && extra[n] && /\s/.test(extra[n]) ? scoreWords(t, extra[n].match(/\b\w+ \w+\b/g) || []) : 0);
     if (sc > bs) { bs = sc; best = n; } });
   return best;
+}
+/* "520 for miscellaneous and 280 for breakfast" → two entries. Split where a new amount starts
+   (and, then, plus, commas); words with no amount stay with their neighbour ("Swiggy and Zomato 500" = one).
+   A date or payment method said once applies to every entry that doesn't say its own. */
+function parseMany(raw) {
+  let t = ' ' + String(raw).toLowerCase().replace(/(\d),(\d)/g, '$1$2') + ' ';
+  t = ' ' + wordsToNum(t.replace(/[^a-z0-9.₹,;&\- ]/g, ' ').replace(/\s+/g, ' ').trim()) + ' ';
+  t = t.replace(/(\d(?:\.\d+)?\s*(?:k|thousand|lakhs?|lacs?))\s+and\s+(?=\d)/g, '$1 ');          // "2 thousand and 500" is one amount
+  let segs = t.split(/\s*(?:,|;|&|\band then\b|\bthen\b|\bplus\b|\balso\b|\band\b)\s*/).map(x => x.trim()).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (/\d/.test(segs[i]) || !out.length && i === segs.length - 1) out.push(segs[i]);
+    else if (i + 1 < segs.length) segs[i + 1] = segs[i] + ' ' + segs[i + 1];      // no amount: belongs with the next part
+    else out[out.length - 1] += ' ' + segs[i];                                    // trailing words: with the last part
+  }
+  if (out.length < 2) return [parseSpeech(raw)];
+  const ps = out.slice(0, 10).map(parseSpeech), today = todayKey();
+  const d = (ps.find(p => p.date !== today) || {}).date, m = (ps.find(p => p.mode) || {}).mode;
+  ps.forEach(p => { if (d && p.date === today) p.date = d; if (m && !p.mode && MODE_RULE[p.type](m)) p.mode = m; });
+  return ps;
 }
 function parseSpeech(raw) {
   let t = ' ' + String(raw).toLowerCase().replace(/₹|\brs\.?|\binr\b|\/-/g, ' ').replace(/(\d),(\d)/g, '$1$2').replace(/[^a-z0-9.\- ]/g, ' ').replace(/\s+/g, ' ') + ' ';
@@ -1667,7 +1739,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
   settings, saveSettings, saveConn, peek, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);

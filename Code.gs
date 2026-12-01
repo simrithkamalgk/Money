@@ -12,7 +12,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.3.0';
+const CODE_VERSION = '1.4.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -256,7 +256,11 @@ function voice_(b) {
   };
   const modes = list_('F');
   const prompt = [
-    'You turn one short spoken note about money into one entry for an Indian personal finance tracker.',
+    'You turn a short spoken note about money into entries for an Indian personal finance tracker.',
+    'ONE ENTRY PER AMOUNT: if several amounts are said ("520 for miscellaneous and 280 for breakfast"), return one entry for each, in the order said.',
+    'Never add amounts together and never move an amount to another item. Copy each amount exactly as spoken.',
+    'Only one entry if they name several things but one total ("Swiggy and Zomato 500" = one entry of 500).',
+    'A date or payment method said once for the whole note ("yesterday", "on card") applies to every entry unless one says otherwise.',
     'Today is ' + today + ' (India time). Amounts are Indian rupees. The speaker uses Indian English and may mix in Indian-language words.',
     'type: Expense = spending; Income = money received (salary, bonus, refund, cashback, interest); Savings = money put into savings or investments;',
     'EMI = a loan instalment; Card Payment = paying the credit card bill (not new spending).',
@@ -267,16 +271,18 @@ function voice_(b) {
     'Never use Credit Card for Income, EMI or Card Payment, and never Cash for EMI or Card Payment.',
     'date: YYYY-MM-DD. Today unless they say otherwise ("yesterday", a weekday, a date). Never after today.',
     'note: 1 to 4 words naming the shop or item (e.g. "Swiggy dinner"), or "".',
-    'transcript: exactly what was said.',
+    'transcript: exactly what was said, once, for the whole note.',
     'Lists by type: ' + JSON.stringify(lists)
   ].join('\n');
   const parts = [{ text: prompt }];
   if (b.audio) parts.push({ inline_data: { mime_type: b.mime || 'audio/wav', data: b.audio } });
   else parts.push({ text: 'What was said: ' + String(b.text).slice(0, 300) });
-  const schema = { type: 'OBJECT', properties: {
-    transcript: { type: 'STRING' }, type: { type: 'STRING', enum: ['Expense', 'Income', 'Savings', 'EMI', 'Card Payment'] },
+  const item = { type: 'OBJECT', properties: {
+    type: { type: 'STRING', enum: ['Expense', 'Income', 'Savings', 'EMI', 'Card Payment'] },
     amount: { type: 'NUMBER' }, category: { type: 'STRING' }, mode: { type: 'STRING' }, date: { type: 'STRING' }, note: { type: 'STRING' } },
-    required: ['transcript', 'type', 'amount', 'category', 'mode', 'date', 'note'] };
+    required: ['type', 'amount', 'category', 'mode', 'date', 'note'] };
+  const schema = { type: 'OBJECT', properties: { transcript: { type: 'STRING' }, entries: { type: 'ARRAY', items: item, minItems: 1, maxItems: 10 } },
+    required: ['transcript', 'entries'] };
   const body = JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema } });
   const forced = props.getProperty('GEMINI_MODEL'), models = forced ? [forced].concat(GEMINI_MODELS) : GEMINI_MODELS;
   const t0 = Date.now(); let lastErr = '';
@@ -290,13 +296,17 @@ function voice_(b) {
     if (code !== 200) { lastErr = 'Gemini error ' + code; continue; }
     const j = JSON.parse(txt), p = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     const out = JSON.parse((p.find(x => x.text) || {}).text || '{}');
-    return { transcript: out.transcript || '', entry: { type: out.type, amount: out.amount, category: out.category, mode: out.mode, date: out.date, note: out.note },
+    const entries = (out.entries || []).slice(0, 10).map(e => ({ type: e.type, amount: e.amount, category: e.category, mode: e.mode, date: e.date, note: e.note }));
+    return { transcript: out.transcript || '', entries: entries, entry: entries[0] || {},   // entry: for app versions before 2.8
       model: m, secs: Math.round((Date.now() - t0) / 100) / 10 };
   }
   throw new Error('Gemini did not answer (' + lastErr + ')');
 }
 /** Run from the editor after adding GEMINI_KEY: shows what Gemini makes of a sentence. */
-function testGemini() { Logger.log(JSON.stringify(voice_({ text: 'spent 320 on swiggy using card yesterday' }))); }
+function testGemini() {
+  Logger.log(JSON.stringify(voice_({ text: 'spent 320 on swiggy using card yesterday' })));
+  Logger.log(JSON.stringify(voice_({ text: '520 for miscellaneous and 280 for breakfast' })));
+}
 
 /* ======================= helpers ======================= */
 function shortcutMsg_(op) {
