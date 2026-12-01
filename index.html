@@ -282,7 +282,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.7.2';
+const VERSION = '2.8.1';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -1756,6 +1756,27 @@ let openedOn = todayKey();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !cfg) return; if (D && openedOn !== todayKey()) { openedOn = todayKey(); viewM = curMonth(); render(); } scheduleSync(150); });
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h === 'speak') voice(); else if (h === 'add') add(); else if (ROUTES[h]) tab(route(h), true); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* Stay up to date by itself: when the app opens or comes back to the front, look (at most every 10 min)
+   for a newer version on the site. If there is one and you're not in the middle of something,
+   reload into it straight away; otherwise do it next time the app comes to the front. */
+let updAt = 0;
+async function checkUpdate(force) {
+  if (!navigator.onLine || (!force && Date.now() - updAt < 600000)) return;
+  updAt = Date.now();
+  try {
+    const r = await fetch('./index.html?u=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+    const v = (/const VERSION = '([\d.]+)'/.exec(await r.text()) || [])[1];
+    if (!v || v === VERSION) return;
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) reg.update().catch(() => {});
+    if (curSheet || VN || recr || rec || syncing) { updAt = 0; return; }   // busy: try again later
+    LS.set('md_upd', v);
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('refresh');
+    setTimeout(() => location.reload(), 250);
+  } catch (e) {}
+}
+setTimeout(() => checkUpdate(true), 2500);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+if (LS.get('md_upd', null)) { const v = LS.get('md_upd', null); LS.set('md_upd', null); if (v === VERSION) setTimeout(() => toast('Updated to ' + VERSION), 900); }
 
 if (!cfg) setupScreen();
 else if (!D) { needStart = true; shell(); $('p-today').innerHTML = '<div class="empty" style="padding-top:40vh"><span class="spin"></span> Loading your sheet</div>'; $('p-today').classList.add('on'); sync(); }

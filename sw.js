@@ -1,5 +1,5 @@
 // Money app: offline shell. Data lives in the page's own storage and syncs to Google Sheets.
-const CACHE = 'money-v2.7.2';
+const CACHE = 'money-v2.8.1';
 const FONTS = 'money-fonts-v1';   // Google Sans, kept across updates so launches never wait for Google
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
@@ -31,7 +31,8 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     caches.open(CACHE).then(cache =>
       cache.match(e.request, { ignoreSearch: true }).then(hit => {
-        const net = fetch(e.request).then(res => {
+        // ask the site itself (not the phone's web cache), so a new version is picked up on the next open
+        const net = fetch(new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })).then(res => {
           if (res && res.ok) cache.put(e.request, res.clone());
           return res;
         }).catch(() => hit || cache.match('./index.html'));
