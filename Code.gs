@@ -12,7 +12,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.5.0';
+const CODE_VERSION = '1.6.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -100,8 +100,12 @@ function apply_(op) {
     case 'setAsset': return setAsset_(op);
     case 'setBudget': return setBudget_(op);
     case 'delBudget': return delBudget_(op);
+    case 'delAsset': return delAsset_(op);
     case 'setLoan': return setLoan_(op);
+    case 'delLoan': return delLoan_(op);
     case 'setCard': return setCard_(op);
+    case 'delCard': return delCard_(op);
+    case 'addList': if (op.list !== 'income' || !op.value) throw new Error('Unknown list'); listAdd_('H', String(op.value)); return { added: op.value };
     case 'setSetting': return setSetting_(op);
     case 'snapshot': return snapshot_(op.month || Utilities.formatDate(new Date(), tz_(), 'yyyy-MM'));
     default: throw new Error('Unknown action ' + op.action);
@@ -143,9 +147,28 @@ function deleteTxn_(op) {
 function setAsset_(op) {
   const sh = sheet_(S.assets);
   let r = findRow_(sh, 1, FIRST, op.name);
+  if (op.rename && op.rename !== op.name) {
+    const r2 = findRow_(sh, 1, FIRST, op.rename);
+    if (r && r2) throw new Error(op.rename + ' is already in your accounts');
+    if (r) { sh.getRange(r, 1).setValue(op.rename); renameIn_(4, 'Savings', op.name, op.rename); listRename_('J', op.name, op.rename); }
+    else r = r2;
+    op.name = op.rename;
+  }
   if (!r) { r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST); sh.getRange(r, 1, 1, 2).setValues([[op.name, op.type || 'Other']]); }
-  sh.getRange(r, 3, 1, 2).setValues([[round2_(op.value || 0), serial_(op.date)]]);
+  if (op.type != null) sh.getRange(r, 2).setValue(op.type);
+  if (op.note != null) sh.getRange(r, 5).setValue(op.note);
+  if (op.value != null && op.value !== '') sh.getRange(r, 3, 1, 2).setValues([[round2_(op.value), serial_(op.date)]]);
   return { row: r };
+}
+/* Assets share rows with the summary block (G:H), so rows are never deleted here: the list in A:E moves up instead */
+function delAsset_(op) {
+  const sh = sheet_(S.assets), r = findRow_(sh, 1, FIRST, op.name);
+  if (!r) return { gone: true };
+  const last = lastRowIn_(sh, 1, FIRST);
+  if (last > r) sh.getRange(r, 1, last - r, 5).setValues(sh.getRange(r + 1, 1, last - r, 5).getValues());
+  sh.getRange(last, 1, 1, 5).clearContent();
+  listRemove_('J', op.name);
+  return { deleted: r };
 }
 function setBudget_(op) {
   const sh = sheet_(S.budget);
@@ -153,7 +176,7 @@ function setBudget_(op) {
   if (op.rename && op.rename !== op.cat) {
     const r2 = findRow_(sh, 1, FIRST, op.rename);
     if (r && r2) throw new Error(op.rename + ' is already a category');
-    if (r) { sh.getRange(r, 1).setValue(op.rename); renameCat_(op.cat, op.rename); }
+    if (r) { sh.getRange(r, 1).setValue(op.rename); renameIn_(3, 'Expense', op.cat, op.rename); }
     else r = r2;                                   // already renamed (the phone retried)
     op.cat = op.rename;
   }
@@ -166,13 +189,6 @@ function setBudget_(op) {
   if (op.kind) sh.getRange(r, 2).setValue(op.kind);
   return { row: r };
 }
-/* past entries follow a renamed category, so this month's spending stays with it */
-function renameCat_(from, to) {
-  const sh = sheet_(S.tx), n = lastRow_(sh); if (n < 2) return;
-  const v = sh.getRange(2, 2, n - 1, 2).getValues(); let changed = 0;
-  v.forEach(x => { if (x[0] === 'Expense' && String(x[1]) === from) { x[1] = to; changed++; } });
-  if (changed) sh.getRange(2, 3, n - 1, 1).setValues(v.map(x => [x[1]]));
-}
 /* remove a category from the budget; past entries keep its name */
 function delBudget_(op) {
   const sh = sheet_(S.budget), r = findRow_(sh, 1, FIRST, op.cat);
@@ -184,6 +200,13 @@ function delBudget_(op) {
 function setLoan_(op) {
   const sh = sheet_(S.loans);
   let r = findRow_(sh, 1, FIRST, op.name);
+  if (op.rename && op.rename !== op.name) {
+    const r2 = findRow_(sh, 1, FIRST, op.rename);
+    if (r && r2) throw new Error(op.rename + ' is already a loan');
+    if (r) { sh.getRange(r, 1).setValue(op.rename); renameIn_(3, 'EMI', op.name, op.rename); }
+    else r = r2;
+    op.name = op.rename;
+  }
   if (!r) {
     r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
     sh.getRange(FIRST, 8, 1, 5).copyTo(sh.getRange(r, 8, 1, 5));   // paid, left, outstanding, this month, last EMI month
@@ -193,18 +216,50 @@ function setLoan_(op) {
   Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : (k === 'purpose' ? f[k] : Number(f[k]))); });
   return { row: r };
 }
+function delLoan_(op) { return delRow_(S.loans, op.name, 7); }
 function setCard_(op) {
   const sh = sheet_(S.card);
   let r = findRow_(sh, 1, FIRST, op.name);
+  if (op.rename && op.rename !== op.name) {
+    const r2 = findRow_(sh, 1, FIRST, op.rename);
+    if (r && r2) throw new Error(op.rename + ' is already a card');
+    if (r) {   /* the card's name is also its payment method: move spends, bill payments and the method list with it */
+      sh.getRange(r, 1).setValue(op.rename); renameIn_(3, 'Card Payment', op.name, op.rename); renameIn_(5, 'Expense', op.name, op.rename); listRename_('F', op.name, op.rename);
+    } else r = r2;
+    op.name = op.rename;
+  }
   if (!r) {
     r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
     sh.getRange(FIRST, 6, 1, 6).copyTo(sh.getRange(r, 6, 1, 6));
     sh.getRange(r, 1).setValue(op.name);
+    listAdd_('F', op.name);                         // so it can be picked as "Paid with"
   }
   const f = op.fields || {}, col = { limit: 2, stmtDay: 3, dueDay: 4, opening: 5 };
   Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : Number(f[k])); });
   return { row: r };
 }
+function delCard_(op) { const res = delRow_(S.card, op.name, 5); listRemove_('F', op.name); return res; }
+/* delete a row; the last row is only cleared so its formulas stay for the next one */
+function delRow_(tab, name, inputCols) {
+  const sh = sheet_(tab), r = findRow_(sh, 1, FIRST, name);
+  if (!r) return { gone: true };
+  if (lastRowIn_(sh, 1, FIRST) <= FIRST) sh.getRange(r, 1, 1, inputCols).clearContent(); else sh.deleteRow(r);
+  return { deleted: r };
+}
+/* rename a category (col 3) or payment method (col 5) in past entries of one type */
+function renameIn_(col, type, from, to) {
+  const sh = sheet_(S.tx), n = lastRow_(sh); if (n < 2) return 0;
+  const types = sh.getRange(2, 2, n - 1, 1).getValues(), rg = sh.getRange(2, col, n - 1, 1), v = rg.getValues(); let c = 0;
+  v.forEach((x, i) => { if (types[i][0] === type && String(x[0]) === from) { x[0] = to; c++; } });
+  if (c) rg.setValues(v);
+  return c;
+}
+/* the dropdown lists on Settings (rows 6-30) */
+function listVals_(col) { return sheet_(S.settings).getRange(col + '6:' + col + '30').getValues().map(r => String(r[0])); }
+function listWrite_(col, vals) { const v = vals.filter(Boolean).slice(0, 25); while (v.length < 25) v.push(''); sheet_(S.settings).getRange(col + '6:' + col + '30').setValues(v.map(x => [x])); }
+function listRename_(col, from, to) { const v = listVals_(col), i = v.indexOf(from); if (i >= 0 && v.indexOf(to) < 0) { v[i] = to; listWrite_(col, v); } }
+function listAdd_(col, x) { const v = listVals_(col); if (v.indexOf(x) < 0) { v.push(x); listWrite_(col, v.filter(Boolean)); } }
+function listRemove_(col, x) { const v = listVals_(col); if (v.indexOf(x) >= 0) listWrite_(col, v.filter(y => y !== x)); }
 /** Salary and targets, edited from the app. Rows match the Settings tab (B6:B14). */
 const SETTING_ROWS = { income: 6, start: 7, savingsTarget: 8, wantsCap: 9, maxUtil: 10, maxEmi: 11, efMonths: 12, logTarget: 13, warn: 14 };
 function setSetting_(op) {
