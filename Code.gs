@@ -12,7 +12,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.7.0';
+const CODE_VERSION = '1.8.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -216,8 +216,8 @@ function setLoan_(op) {
     sh.getRange(FIRST, 8, 1, 5).copyTo(sh.getRange(r, 8, 1, 5));   // paid, left, outstanding, this month, last EMI month
     sh.getRange(r, 1).setValue(op.name);
   }
-  const f = op.fields || {}, col = { purpose: 2, principal: 3, rate: 4, emi: 5, day: 6, leftStart: 7, first: 13 };
-  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : k === 'purpose' ? f[k] : k === 'first' ? "'" + ym_(f[k]) : Number(f[k])); });
+  const f = op.fields || {}, col = { purpose: 2, principal: 3, rate: 4, emi: 5, day: 6, leftStart: 7, first: 13, type: 14 };
+  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : k === 'purpose' || k === 'type' ? f[k] : k === 'first' ? "'" + ym_(f[k]) : Number(f[k])); });
   return { row: r };
 }
 function delLoan_(op) { return delRow_(S.loans, op.name, 7); }
@@ -295,8 +295,8 @@ function data_() {
   const lists = { types: list_('D'), modes: list_('F'), income: list_('H'), savings: list_('J') };
 
   const budget = rows_(S.budget, 3).map(r => ({ cat: String(r[0]), kind: r[1] === 'Need' ? 'Need' : 'Want', limit: num(r[2]) || 0 }));
-  const loans = rows_(S.loans, 13).map(r => ({ name: String(r[0]), purpose: r[1], principal: num(r[2]), rate: num(r[3]), emi: num(r[4]) || 0, day: num(r[5]),
-    leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11], first: ym_(r[12]) }));
+  const loans = rows_(S.loans, 14).map(r => ({ name: String(r[0]), purpose: r[1], principal: num(r[2]), rate: num(r[3]), emi: num(r[4]) || 0, day: num(r[5]),
+    leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11], first: ym_(r[12]), type: String(r[13] || '') }));
   const cards = rows_(S.card, 11).map(r => ({ name: String(r[0]), limit: num(r[1]), stmtDay: num(r[2]), dueDay: num(r[3]), opening: num(r[4]),
     spent: num(r[5]) || 0, paid: num(r[6]) || 0, outstanding: num(r[7]) || 0 }));
   const assets = rows_(S.assets, 6).map(r => ({ name: String(r[0]), type: r[1], value: num(r[2]), updated: fd(r[3]), note: r[4], added: num(r[5]) || 0 }));

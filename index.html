@@ -327,7 +327,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.12.0';
+const VERSION = '2.13.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -422,7 +422,7 @@ function applyLocal(op) {
   if (op.action === 'setBudget') { let b = D.budget.find(x => x.cat === op.cat); if (!b) D.budget.push(b = { cat: op.cat, kind: op.kind || 'Want', limit: 0 }); if (op.limit != null) b.limit = n0(op.limit); if (op.kind) b.kind = op.kind; }
   if (op.action === 'setLoan') { let l = D.loans.find(x => x.name === op.name); const f = op.fields;
     if (!l) D.loans.push(l = { name: op.name, paid: 0, left: 0, leftStart: 0, outstanding: 0, emi: 0 });
-    ['purpose', 'principal', 'rate', 'emi', 'day', 'leftStart', 'first'].forEach(k => { if (f[k] !== undefined) l[k] = k === 'purpose' || k === 'first' ? f[k] : (f[k] === '' ? null : n0(f[k])); });
+    ['purpose', 'principal', 'rate', 'emi', 'day', 'leftStart', 'first', 'type'].forEach(k => { if (f[k] !== undefined) l[k] = k === 'purpose' || k === 'first' || k === 'type' ? f[k] : (f[k] === '' ? null : n0(f[k])); });
     l.left = Math.max(0, n0(l.leftStart) - n0(l.paid)); l.outstanding = loanOut(l, l.left); }
   if (op.action === 'setCard') { let c = D.cards.find(x => x.name === op.name); const f = op.fields;
     if (!c) { D.cards.push(c = { name: op.name, spent: 0, paid: 0, outstanding: 0 }); if (D.lists.modes && D.lists.modes.indexOf(op.name) < 0) D.lists.modes.push(op.name); }
@@ -605,7 +605,7 @@ const tabBtn = n => '<button data-p="' + n[0] + '" onclick="MD.tab(\'' + n[0] + 
 let hdrMonth = false;
 function tab(p, noHash) {
   const same = p === tabNow && $('tabs') && $('tabs').querySelector('.on');
-  navStack = []; viewM = curMonth(); entF = 'All'; viewD = '';
+  navStack = []; viewM = curMonth(); entF = 'All'; viewD = ''; accF = 'All';
   show(p, noHash, 0, same);
 }
 const navIdx = p => NAV.findIndex(n => n[0] === p);
@@ -633,12 +633,13 @@ function go(p) {
   navStack.push({ p: tabNow, m: viewM, f: entF, d: viewD, y: $('main') ? $('main').scrollTop : 0 }); if (navStack.length > 10) navStack.shift();
   viewD = ''; show(p);
 }
-function canBack() { return navStack.length ? 'link' : tabNow === 'activity' && viewD ? 'day' : hdrMonth && viewM !== curMonth() ? 'month' : tabNow === 'activity' && entF !== 'All' ? 'filter' : ''; }
-function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'day' ? 'Whole month' : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
+function canBack() { return navStack.length ? 'link' : tabNow === 'activity' && viewD ? 'day' : tabNow === 'accounts' && accF !== 'All' ? 'kind' : hdrMonth && viewM !== curMonth() ? 'month' : tabNow === 'activity' && entF !== 'All' ? 'filter' : ''; }
+function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'day' ? 'Whole month' : k === 'kind' ? 'All accounts' : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
 function back() {
   const k = canBack();
   if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; viewD = st.d || ''; show(st.p, false, st.y, false, -1); }
   else if (k === 'day') { viewD = ''; render(); if (!quietNav) pageIn(0); }
+  else if (k === 'kind') { accF = 'All'; render(); if (!quietNav) pageIn(0); }
   else if (k === 'month') { viewM = curMonth(); render(); if (!quietNav) pageIn(1); }
   else if (k === 'filter') { entF = 'All'; render(); if (!quietNav) pageIn(0); }
 }
@@ -885,22 +886,53 @@ function chart(pts) {
   return '<svg class="ch" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><polyline points="' + pts.map((p, i) => x(i).toFixed(1) + ',' + y(p.v).toFixed(1)).join(' ') + '" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>' +
     '<text x="' + P + '" y="' + (H - 2) + '" font-size="10" fill="currentColor">' + pts[0].l + '</text><text x="' + (W - P) + '" y="' + (H - 2) + '" font-size="10" fill="currentColor" text-anchor="end">' + pts[pts.length - 1].l + '</text></svg>';
 }
+/* ---- every account has a kind, so Accounts can be filtered by it ---- */
+const ASSET_KINDS = ['Bank account', 'Investment', 'Deposit', 'Retirement', 'Gold', 'Cash', 'Vehicle', 'Property', 'Other'];
+const LOAN_KINDS = ['Personal loan', 'Card EMI', 'Friend / family', 'Education loan', 'Vehicle loan', 'Home loan', 'Other loan'];
+/* older or typed-in kinds map onto the list ("Bank" → Bank account, "RD" → Deposit) */
+function aKind(a) {
+  const t = String(a.type || ''), x = ASSET_KINDS.find(k => k.toLowerCase() === t.toLowerCase()); if (x) return x;
+  const s = (t + ' ' + a.name).toLowerCase();
+  return /bank|saving|salary/.test(s) ? 'Bank account' : /\brd\b|\bfd\b|deposit/.test(s) ? 'Deposit' : /retire|epf|ppf|nps/.test(s) ? 'Retirement' : /gold/.test(s) ? 'Gold'
+    : /cash|wallet/.test(s) ? 'Cash' : /vehicle|car|bike|nexon/.test(s) ? 'Vehicle' : /property|house|land|flat/.test(s) ? 'Property' : /invest|mutual|sip|stock|equity|fund/.test(s) ? 'Investment' : 'Other';
+}
+function lKind(l) {
+  const t = String(l.type || ''), x = LOAN_KINDS.find(k => k.toLowerCase() === t.toLowerCase()); if (x) return x;
+  const s = (t + ' ' + l.name + ' ' + (l.purpose || '')).toLowerCase();
+  return /friend|family|dad|mom|brother|sister/.test(s) && !/card/.test(s) ? 'Friend / family' : /card/.test(s) ? 'Card EMI' : /education|course|student/.test(s) ? 'Education loan'
+    : /car|bike|vehicle|auto loan/.test(s) ? 'Vehicle loan' : /home|house|housing/.test(s) ? 'Home loan' : /personal/.test(s) ? 'Personal loan' : 'Other loan';
+}
+const KIND_PLURAL = { 'Bank account': 'Bank accounts', Investment: 'Investments', Deposit: 'Deposits', Retirement: 'Retirement', Gold: 'Gold', Cash: 'Cash', Vehicle: 'Vehicles', Property: 'Property', Other: 'Other',
+  'Personal loan': 'Personal loans', 'Card EMI': 'Card EMIs', 'Friend / family': 'Friends & family', 'Education loan': 'Education loans', 'Vehicle loan': 'Vehicle loans', 'Home loan': 'Home loans', 'Other loan': 'Other loans', 'Credit card': 'Credit cards' };
+let accF = 'All';
+const kindChips = (list, cur) => '<div class="chips kinds">' + list.map(k => '<button class="chip' + (cur === k ? ' on' : '') + '" data-v="' + esc(k) + '" onclick="MD.pickKind(this)">' + esc(k) + '</button>').join('') + '</div>';
+function pickKind(b) { b.parentNode.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); b.classList.add('on'); }
+const chosenKind = () => { const b = document.querySelector('#sheetBox .kinds .chip.on'); return b ? b.dataset.v : ''; };
 function renderAccounts() {
   const c = calc(curMonth()), W = c.W, cm = curMonth();
   const pts = D.log.filter(l => l.month < cm).sort((a, b) => a.month.localeCompare(b.month)).map(l => ({ v: l.nw, l: mLabel(l.month) })).concat([{ v: W.nw, l: 'Now' }]);
   const snapped = D.log.some(l => l.month === cm);
   const ms = milestones(c);
+  /* the filter: one chip per kind you actually have, own first, then owe */
+  const owns = D.assets.map(a => ({ a: a, k: aKind(a), v: assetNow(a) })), loans = W.L.map(l => ({ l: l, k: lKind(l) })), cards = W.C.map(k => ({ c: k, k: 'Credit card' }));
+  const kinds = ['All'].concat(ASSET_KINDS.filter(k => owns.some(o => o.k === k)), LOAN_KINDS.filter(k => loans.some(o => o.k === k)), cards.length ? ['Credit card'] : []);
+  if (kinds.indexOf(accF) < 0) accF = 'All';
+  const pass = k => accF === 'All' || accF === k;
+  const L = loans.filter(o => pass(o.k)), C = cards.filter(o => pass(o.k)), O = owns.filter(o => pass(o.k));
+  const oweTot = L.reduce((a, o) => a + o.l.out, 0) + C.reduce((a, o) => a + Math.max(0, o.c.out), 0), ownTot = O.reduce((a, o) => a + o.v, 0);
+  const loanRow = o => { const l = o.l; return '<div class="row tap" data-v="' + esc(l.name) + '" onclick="MD.loan(this.dataset.v)"><div class="t"><b>' + esc(l.name) + '</b><small>' + (accF === 'All' ? esc(o.k) + ' · ' : '') + (l.leftNow ? inr(l.emi) + ' a month · ' + l.leftNow + ' left' : 'Closed') + '</small></div><div class="a">' + inr(l.out) + '<small>' + (l.leftNow ? (l.paidThis ? 'Paid this month' : l.from ? 'Starts ' + mLabel(l.from) : 'Due this month') : '') + '</small></div></div>'; };
+  const cardRow = o => { const k = o.c; return '<div class="row tap" data-v="' + esc(k.name) + '" onclick="MD.card(this.dataset.v)"><div class="t"><b>' + esc(k.name) + '</b><small>' + (accF === 'All' ? 'Credit card · ' : '') + (k.opening == null ? 'Add the balance and limit' : k.limit ? pct(k.util) + ' of ' + inr(k.limit) + ' used' : 'Add the limit') + '</small></div><div class="a">' + inr(Math.max(0, k.out)) + '<small>' + (k.dueIn != null && k.out > 0 ? 'due in ' + k.dueIn + 'd' : '') + '</small></div></div>'; };
+  const ownRow = o => { const a = o.a, v = o.v, add = v - n0(a.value);
+    return '<div class="row tap" data-v="' + esc(a.name) + '" onclick="MD.asset(this.dataset.v)"><div class="t"><b>' + esc(a.name) + '</b><small>' + [accF === 'All' ? o.k : '', a.value == null && !add ? 'Tap to add the value' : (a.updated ? 'Updated ' + dLabel(a.updated) : '') + (add > 0 ? (a.updated ? ' · ' : '') + '+' + inr(add) + ' saved since' : '')].filter(Boolean).join(' · ') + '</small></div><div class="a">' + (a.value == null && !add ? '<span class="link">Add</span>' : inr(v)) + '</div></div>'; };
+  const oweSec = L.length || C.length || accF === 'All', ownSec = O.length || accF === 'All';
   $('p-accounts').innerHTML = header('Accounts') + B('L') +
     '<div class="card"><div class="lbl">Net worth</div><div class="big ' + (W.nw < 0 ? 'bad' : '') + '">' + inr(W.nw) + '</div><div class="small">' + inr(W.assets) + ' you own − ' + inr(W.loans + W.card) + ' you owe</div>' + chart(pts) +
       '<button class="link mt" onclick="MD.snap()">' + (snapped ? 'Update' : 'Save') + ' the ' + mLabel(cm) + ' snapshot</button></div>' +
-    B('R') + '<div class="sec"><span>You owe</span><span>' + inr(W.loans + W.card) + '</span></div>' +
-    rowsCard(W.L.map(l => '<div class="row tap" data-v="' + esc(l.name) + '" onclick="MD.loan(this.dataset.v)"><div class="t"><b>' + esc(l.name) + '</b><small>' + (l.leftNow ? inr(l.emi) + ' a month · ' + l.leftNow + ' left' : 'Closed') + '</small></div><div class="a">' + inr(l.out) + '<small>' + (l.leftNow ? (l.paidThis ? 'Paid this month' : l.from ? 'Starts ' + mLabel(l.from) : 'Due this month') : '') + '</small></div></div>')
-      .concat(W.C.map(k => '<div class="row tap" data-v="' + esc(k.name) + '" onclick="MD.card(this.dataset.v)"><div class="t"><b>' + esc(k.name) + '</b><small>' + (k.opening == null ? 'Add the balance and limit' : k.limit ? pct(k.util) + ' of ' + inr(k.limit) + ' used' : 'Add the limit') + '</small></div><div class="a">' + inr(Math.max(0, k.out)) + '<small>' + (k.dueIn != null && k.out > 0 ? 'due in ' + k.dueIn + 'd' : '') + '</small></div></div>'))) +
-    '<div class="btns"><button class="btn" onclick="MD.loan()">Add a loan</button><button class="btn" onclick="MD.card()">Add a card</button></div>' +
-    '<div class="sec"><span>You own</span><span>' + inr(W.assets) + '</span></div>' +
-    rowsCard(D.assets.map(a => { const v = assetNow(a), add = v - n0(a.value);
-      return '<div class="row tap" data-v="' + esc(a.name) + '" onclick="MD.asset(this.dataset.v)"><div class="t"><b>' + esc(a.name) + '</b><small>' + (a.value == null && !add ? 'Tap to add the value' : (a.updated ? 'Updated ' + dLabel(a.updated) : '') + (add > 0 ? (a.updated ? ' · ' : '') + '+' + inr(add) + ' saved since' : '')) + '</small></div><div class="a">' + (a.value == null && !add ? '<span class="link">Add</span>' : inr(v)) + '</div></div>'; })) +
-    '<button class="btn mt" onclick="MD.asset()">Add something you own</button>' +
+    B('R') + '<div class="scroll">' + kinds.map(k => '<button class="chip' + (accF === k ? ' on' : '') + '" data-v="' + esc(k) + '" onclick="MD.af(this.dataset.v)">' + esc(k === 'All' ? 'All' : KIND_PLURAL[k] || k) + '</button>').join('') + '</div>' +
+    (oweSec ? '<div class="sec"><span>You owe</span><span>' + inr(oweTot) + '</span></div>' + (L.length || C.length ? rowsCard(L.map(loanRow).concat(C.map(cardRow))) : '') +
+      '<div class="btns"><button class="btn" onclick="MD.loan()">Add a loan</button><button class="btn" onclick="MD.card()">Add a card</button></div>' : '') +
+    (ownSec ? '<div class="sec"><span>You own</span><span>' + inr(ownTot) + '</span></div>' + (O.length ? rowsCard(O.map(ownRow)) : '') +
+      '<button class="btn mt" onclick="MD.asset()">Add something you own</button>' : '') +
     B('L') + '<div class="sec"><span>Milestones</span></div>' + rowsCard(ms.map(r => '<div class="row' + (r.o ? ' tap" onclick="' + r.o : '') + '"><i class="dot d-' + r.s + '"></i><div class="t"><b>' + esc(r.t) + '</b><small>' + esc(r.d) + '</small></div><div class="a"><small>' + SLABEL[r.s] + '</small></div></div>'));
 }
 
@@ -1019,7 +1051,7 @@ function newCatSave() {
   if (!hit) {
     if (F.type === 'Expense') queue({ action: 'setBudget', cat: nm, limit: 0, kind: 'Want' });
     else if (F.type === 'Income') { if (!needCode('1.6.0')) return; queue({ action: 'addList', list: 'income', value: nm }); }
-    else queue({ action: 'setAsset', name: nm, type: 'Savings' });
+    else queue({ action: 'setAsset', name: nm, type: aKind({ name: nm, type: '' }) === 'Other' ? 'Investment' : aKind({ name: nm, type: '' }) });
     toast(F.type === 'Expense' ? nm + ' added to the budget. Set its limit in Budget' : nm + ' added');
   }
   F.cat = hit || nm; F.adding = false; moreCats = true; formSheet(); hint();
@@ -1762,6 +1794,7 @@ function loan(name) {
   const L = name ? D.loans.find(x => x.name === name) : {};
   const emis = name ? D.txns.filter(t => t.type === 'EMI' && t.cat === name).length : 0;
   const fields = '<div class="f-l" style="margin-top:4px">Name</div><input class="f" id="lName" value="' + esc(name || '') + '" placeholder="e.g. Car loan" autocomplete="off">' +
+    '<div class="f-l">Kind</div>' + kindChips(LOAN_KINDS, name ? lKind(L) : '') +
     '<div class="f-l">What it was for</div><input class="f" id="lPur" value="' + esc(L.purpose || '') + '" placeholder="Optional" autocomplete="off">' +
     '<div class="two"><div><div class="f-l">EMI</div>' + numIn('lEmi', L.emi || '', '₹') + '</div><div><div class="f-l">EMI day</div>' + numIn('lDay', L.day, 'e.g. 5') + '</div>' +
     '<div><div class="f-l">Interest % a year</div>' + numIn('lRate', L.rate != null ? Math.round(L.rate * 10000) / 100 : '', 'e.g. 13 (0 if none)') + '</div><div><div class="f-l">EMIs left on ' + esc(dLabel(startKey() || todayKey())) + '</div>' + numIn('lLeft', L.leftStart || '', 'e.g. 24') + '</div>' +
@@ -1788,6 +1821,8 @@ function saveLoan(name) {
   if (!name && !(n0(f.leftStart) > 0)) { toast('Enter how many EMIs are left', true); return; }
   if (f.purpose === (L.purpose || '')) delete f.purpose;
   const fst = val('lFirst'); if (fst !== (L.first || '')) { if (!needCode('1.7.0')) return; f.first = fst; }
+  const kd = chosenKind(); if (!name && !kd) { toast('Pick what kind of loan it is', true); return; }
+  if (kd && kd !== (L.type || '')) { if (verGE(D.version, '1.8.0')) f.type = kd; else if (!name || kd !== lKind(L)) { if (!needCode('1.8.0')) return; } }
   const op = { action: 'setLoan', name: name || nm, fields: f }; if (name && nm !== name) { if (!needCode('1.6.0')) return; op.rename = nm; }
   queue(op); done(); toast(op.rename ? 'Renamed. Its EMIs moved with it' : name ? 'Loan saved' : 'Loan added');
 }
@@ -1841,7 +1876,7 @@ function asset(name) {
     (name && a.updated ? '<div class="small">Last updated ' + dLabel(a.updated) + (n0(a.added) ? ' · ' + inr(a.added) + ' saved in since' : '') + '</div>' : '') +
     '<div class="f-l">Name</div><input class="f" id="aName" value="' + esc(name || '') + '" placeholder="e.g. PPF" autocomplete="off"' + (fixed ? ' disabled' : '') + '>' +
     (fixed ? '<div class="small" style="margin:6px 2px 0">This name is used for your emergency-fund goal, so it stays.</div>' : '') +
-    '<div class="f-l">Type</div><input class="f" id="aType" value="' + esc(a.type || '') + '" placeholder="Bank, investment, gold…" autocomplete="off">' +
+    '<div class="f-l">Kind</div>' + kindChips(ASSET_KINDS, name ? aKind(a) : '') +
     '<div class="f-l">Note</div><input class="f" id="aNote" value="' + esc(a.note || '') + '" placeholder="Optional" autocomplete="off">' +
     (name && saveTargets().indexOf(name) >= 0 ? '<div class="small mt">Money you log as Save into ' + esc(name) + ' adds here automatically. Update the value here once a month.</div>' : '') +
     (name && !fixed ? '<button class="btn ghost mt" style="color:var(--bad)" data-v="' + esc(name) + '" onclick="MD.delAsset(this)">Remove</button>' : '') +
@@ -1856,7 +1891,8 @@ function saveAsset(name) {
   if (!name && v === '') { toast('Enter the value', true); return; }
   const op = { action: 'setAsset', name: name || nm };
   if (v !== '' && v !== was) op.value = n0(v);                       // only a changed value restamps "last updated"
-  if (val('aType') !== (a.type || '')) op.type = val('aType') || 'Other';
+  const kd = chosenKind(); if (!name && !kd) { toast('Pick what kind it is', true); return; }
+  if (kd && kd !== (a.type || '')) op.type = kd;
   if (val('aNote') !== (a.note || '')) op.note = val('aNote');
   if (name && nm !== name) op.rename = nm;
   if (name && Object.keys(op).length === 2) { done(); toast('No changes'); return; }
@@ -1867,7 +1903,7 @@ function delAsset(btn) { if (!needCode('1.6.0')) return; if (!sure(btn, 'Tap aga
 /* where "Save" can go: the savings list on the sheet plus anything you own that isn't a vehicle or property */
 function saveTargets() {
   const out = (D.lists.savings || []).slice();
-  D.assets.forEach(a => { if (!/vehicle|car|bike|property|house|land/i.test(a.type || '') && out.indexOf(a.name) < 0) out.push(a.name); });
+  D.assets.forEach(a => { if (['Vehicle', 'Property'].indexOf(aKind(a)) < 0 && out.indexOf(a.name) < 0) out.push(a.name); });
   return out;
 }
 function snap() { queue({ action: 'snapshot', month: curMonth() }); toast(mLabel(curMonth()) + ' snapshot saved'); }
@@ -2066,7 +2102,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, delBudget, planBudget, plSet, plKind, plDel, plAdd, plFit, plSave, editSetting, saveSetting, cardFirst, goAct, month, add, edit, del, fset, famt, fsave, more, newCat, newCatSave, ef: f => { entF = f; render(); }, day, cal, pickDay, toMonths, wide, editBudget, saveBudget, loan, saveLoan, delLoan, payEmi, card, saveCard, delCard, payCard, asset, saveAsset, delAsset, sure, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, af: k => { accF = k; render(); }, pickKind, medit, mdel, msave, delBudget, planBudget, plSet, plKind, plDel, plAdd, plFit, plSave, editSetting, saveSetting, cardFirst, goAct, month, add, edit, del, fset, famt, fsave, more, newCat, newCatSave, ef: f => { entF = f; render(); }, day, cal, pickDay, toMonths, wide, editBudget, saveBudget, loan, saveLoan, delLoan, payEmi, card, saveCard, delCard, payCard, asset, saveAsset, delAsset, sure, snap,
   settings, saveSettings, saveConn, peek, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);
