@@ -12,13 +12,15 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.6.0';
+const CODE_VERSION = '1.7.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
   assets: 'Assets & Net Worth', log: 'Net Worth Log', settings: 'Settings', dash: 'Dashboard', goals: 'Goals'
 };
 const TX_COLS = 8;          // A Date, B Type, C Category, D Amount, E Mode, F Note, G Entry ID, H Logged at
+const TX_FOR = 11;          // K Counts for month (yyyy-mm, optional): an EMI paid early for next month, salary for next month
+const ym_ = v => v instanceof Date ? Utilities.formatDate(v, tz_(), 'yyyy-MM') : (/^\d{4}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
 const FIRST = 5;            // first data row on Budget, Loans, Credit Card and Assets
 const TX_MONTHS_SENT = 4;   // months of entries sent to the phone (older months arrive as totals)
 
@@ -124,6 +126,7 @@ function addTxn_(op) {
   if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 500);
   const at = op.at ? new Date(op.at) : null;   // when it was logged on the phone (voice or tap), even if it synced later
   sh.getRange(r, 1, 1, TX_COLS).setValues([[serial_(op.date), op.type, op.category, round2_(amt), op.mode || '', op.note || '', op.cid, at && !isNaN(at) ? at : new Date()]]);
+  if (ym_(op.forM)) sh.getRange(r, TX_FOR).setValue("'" + ym_(op.forM));
   return { row: r };
 }
 function editTxn_(op) {
@@ -137,6 +140,7 @@ function editTxn_(op) {
   if (f.mode != null) cur[4] = f.mode;
   if (f.note != null) cur[5] = f.note;
   sh.getRange(r, 1, 1, 6).setValues([cur]);
+  if (f.forM != null) sh.getRange(r, TX_FOR).setValue(ym_(f.forM) ? "'" + ym_(f.forM) : '');
   return { row: r };
 }
 function deleteTxn_(op) {
@@ -212,8 +216,8 @@ function setLoan_(op) {
     sh.getRange(FIRST, 8, 1, 5).copyTo(sh.getRange(r, 8, 1, 5));   // paid, left, outstanding, this month, last EMI month
     sh.getRange(r, 1).setValue(op.name);
   }
-  const f = op.fields || {}, col = { purpose: 2, principal: 3, rate: 4, emi: 5, day: 6, leftStart: 7 };
-  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : (k === 'purpose' ? f[k] : Number(f[k]))); });
+  const f = op.fields || {}, col = { purpose: 2, principal: 3, rate: 4, emi: 5, day: 6, leftStart: 7, first: 13 };
+  Object.keys(col).forEach(k => { if (f[k] !== undefined && f[k] !== null) sh.getRange(r, col[k]).setValue(f[k] === '' ? '' : k === 'purpose' ? f[k] : k === 'first' ? "'" + ym_(f[k]) : Number(f[k])); });
   return { row: r };
 }
 function delLoan_(op) { return delRow_(S.loans, op.name, 7); }
@@ -291,8 +295,8 @@ function data_() {
   const lists = { types: list_('D'), modes: list_('F'), income: list_('H'), savings: list_('J') };
 
   const budget = rows_(S.budget, 3).map(r => ({ cat: String(r[0]), kind: r[1] === 'Need' ? 'Need' : 'Want', limit: num(r[2]) || 0 }));
-  const loans = rows_(S.loans, 12).map(r => ({ name: String(r[0]), purpose: r[1], principal: num(r[2]), rate: num(r[3]), emi: num(r[4]) || 0, day: num(r[5]),
-    leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11] }));
+  const loans = rows_(S.loans, 13).map(r => ({ name: String(r[0]), purpose: r[1], principal: num(r[2]), rate: num(r[3]), emi: num(r[4]) || 0, day: num(r[5]),
+    leftStart: num(r[6]) || 0, paid: num(r[7]) || 0, left: num(r[8]) || 0, outstanding: num(r[9]) || 0, thisMonth: r[10], lastMonth: r[11], first: ym_(r[12]) }));
   const cards = rows_(S.card, 11).map(r => ({ name: String(r[0]), limit: num(r[1]), stmtDay: num(r[2]), dueDay: num(r[3]), opening: num(r[4]),
     spent: num(r[5]) || 0, paid: num(r[6]) || 0, outstanding: num(r[7]) || 0 }));
   const assets = rows_(S.assets, 6).map(r => ({ name: String(r[0]), type: r[1], value: num(r[2]), updated: fd(r[3]), note: r[4], added: num(r[5]) || 0 }));
@@ -305,12 +309,12 @@ function data_() {
   const cut = new Date(now.getFullYear(), now.getMonth() - (TX_MONTHS_SENT - 1), 1);
   const cutKey = Utilities.formatDate(cut, zone, 'yyyy-MM-dd');
   const txns = [], months = {};
-  if (tl >= 2) tsh.getRange(2, 1, tl - 1, TX_COLS).getValues().forEach(r => {
+  if (tl >= 2) tsh.getRange(2, 1, tl - 1, TX_FOR).getValues().forEach(r => {
     if (r[0] === '' || !r[6]) return;
-    const d = fd(r[0]), m = d.slice(0, 7), a = Number(r[3]) || 0;
+    const d = fd(r[0]), forM = ym_(r[TX_FOR - 1]), m = forM || d.slice(0, 7), a = Number(r[3]) || 0;
     const t = months[m] || (months[m] = { Income: 0, Expense: 0, EMI: 0, 'Card Payment': 0, Savings: 0, n: 0 });
     t[r[1]] = (t[r[1]] || 0) + a; t.n++;
-    if (d >= cutKey) txns.push({ id: String(r[6]), date: d, type: r[1], cat: String(r[2]), amt: a, mode: r[4], note: r[5], at: r[7] instanceof Date ? Utilities.formatDate(r[7], zone, 'HH:mm') : '' });
+    if (d >= cutKey || m >= cutKey.slice(0, 7)) txns.push({ id: String(r[6]), date: d, type: r[1], cat: String(r[2]), amt: a, mode: r[4], note: r[5], at: r[7] instanceof Date ? Utilities.formatDate(r[7], zone, 'HH:mm') : '', forM: forM });
   });
 
   return { version: CODE_VERSION, today: fd(now), sheetUrl: SpreadsheetApp.getActive().getUrl(), settings, lists, budget, loans, cards, assets, log, txns, months, since: cutKey };

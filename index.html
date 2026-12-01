@@ -188,6 +188,11 @@ svg.ch{width:100%;height:110px;display:block;margin-top:12px;color:var(--sub)}
 #vlock .up{animation:bob 1.2s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-5px)}}
 .mask{-webkit-text-security:disc}
+.mon .lbl{width:auto;height:auto;border-radius:10px;flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;background:none;border:0;color:inherit;font:inherit}.mon .lbl small{font-size:11px;color:var(--faint);font-weight:400}
+.calh,.calg{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}.calh i{font-style:normal;font-size:12px;color:var(--faint);padding:4px 0}
+.calg .cd{aspect-ratio:1;border-radius:12px;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border:0;color:var(--text);font:inherit;padding:0}
+.calg .cd b{font-size:15px;font-weight:600}.calg .cd small{font-size:10.5px;color:var(--acc);min-height:12px}.calg .cd:disabled{opacity:.3}
+.calg .cd.now{box-shadow:inset 0 0 0 1.5px var(--acc)}.calg .cd.on{background:var(--acc);color:var(--accInk)}.calg .cd.on small{color:var(--accInk)}
 .newcat{display:flex;gap:8px;margin-top:8px}.newcat .f{flex:1;margin:0}.newcat .btn{width:auto;flex:none;padding:0 18px;margin:0}
 .mrow{display:flex;align-items:center;border-top:1px solid var(--line)}.mrow:first-child{border-top:0}
 .mrow .row{flex:1;min-width:0;border:0}.mx{flex:none;width:40px;height:40px;margin-right:-6px;display:flex;align-items:center;justify-content:center;color:var(--faint)}.mx svg{width:18px;height:18px}
@@ -292,7 +297,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.10.0';
+const VERSION = '2.11.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -357,9 +362,9 @@ const persist = () => { LS.set('md_data', D); LS.set('md_q', Q); };
 function applyLocal(op) {
   if (!D) return;
   const tx = D.txns || (D.txns = []);
-  if (op.action === 'addTxn') { if (!tx.some(t => t.id === op.cid)) tx.push({ id: op.cid, date: op.date, type: op.type, cat: op.category, amt: n0(op.amount), mode: op.mode, note: op.note, at: op.at || '', pending: true }); }
+  if (op.action === 'addTxn') { if (!tx.some(t => t.id === op.cid)) tx.push({ id: op.cid, date: op.date, type: op.type, cat: op.category, amt: n0(op.amount), mode: op.mode, note: op.note, at: op.at || '', forM: op.forM || '', pending: true }); }
   if (op.action === 'editTxn') { const t = tx.find(x => x.id === op.cid), f = op.fields;
-    if (t) { if (f.date) t.date = f.date; if (f.type) t.type = f.type; if (f.category) t.cat = f.category; if (f.amount != null) t.amt = n0(f.amount); if (f.mode != null) t.mode = f.mode; if (f.note != null) t.note = f.note; if (!t.pending) t.edited = true; } }
+    if (t) { if (f.date) t.date = f.date; if (f.type) t.type = f.type; if (f.category) t.cat = f.category; if (f.amount != null) t.amt = n0(f.amount); if (f.mode != null) t.mode = f.mode; if (f.note != null) t.note = f.note; if (f.forM != null) t.forM = f.forM; if (!t.pending) t.edited = true; } }
   if (op.action === 'deleteTxn') D.txns = tx.filter(t => t.id !== op.cid);
   /* renames first: the item, past entries that point at it, and the sheet's pick lists */
   const ren = (arr, from, to) => { const i = arr ? arr.indexOf(from) : -1; if (i >= 0 && arr.indexOf(to) < 0) arr[i] = to; };
@@ -387,7 +392,7 @@ function applyLocal(op) {
   if (op.action === 'setBudget') { let b = D.budget.find(x => x.cat === op.cat); if (!b) D.budget.push(b = { cat: op.cat, kind: op.kind || 'Want', limit: 0 }); if (op.limit != null) b.limit = n0(op.limit); if (op.kind) b.kind = op.kind; }
   if (op.action === 'setLoan') { let l = D.loans.find(x => x.name === op.name); const f = op.fields;
     if (!l) D.loans.push(l = { name: op.name, paid: 0, left: 0, leftStart: 0, outstanding: 0, emi: 0 });
-    ['purpose', 'principal', 'rate', 'emi', 'day', 'leftStart'].forEach(k => { if (f[k] !== undefined) l[k] = k === 'purpose' ? f[k] : (f[k] === '' ? null : n0(f[k])); });
+    ['purpose', 'principal', 'rate', 'emi', 'day', 'leftStart', 'first'].forEach(k => { if (f[k] !== undefined) l[k] = k === 'purpose' || k === 'first' ? f[k] : (f[k] === '' ? null : n0(f[k])); });
     l.left = Math.max(0, n0(l.leftStart) - n0(l.paid)); l.outstanding = loanOut(l, l.left); }
   if (op.action === 'setCard') { let c = D.cards.find(x => x.name === op.name); const f = op.fields;
     if (!c) { D.cards.push(c = { name: op.name, spent: 0, paid: 0, outstanding: 0 }); if (D.lists.modes && D.lists.modes.indexOf(op.name) < 0) D.lists.modes.push(op.name); }
@@ -404,7 +409,7 @@ function queue(op) {
   }
   if (op.action === 'editTxn') {
     const a = Q.find(x => x.action === 'addTxn' && x.cid === op.cid && !x.sent);
-    if (a) { const f = op.fields; ['date', 'type', 'mode', 'note'].forEach(k => { if (f[k] != null) a[k] = f[k]; }); if (f.category) a.category = f.category; if (f.amount != null) a.amount = f.amount;
+    if (a) { const f = op.fields; ['date', 'type', 'mode', 'note', 'forM'].forEach(k => { if (f[k] != null) a[k] = f[k]; }); if (f.category) a.category = f.category; if (f.amount != null) a.amount = f.amount;
       applyLocal(op); persist(); render(); scheduleSync(700); return; }
   }
   Q.push(op); applyLocal(op); persist(); render(); scheduleSync(700);
@@ -448,6 +453,9 @@ async function sync(manual) {
 }
 
 /* ======================= the numbers ======================= */
+/* the month an entry counts for: its date's month, unless it was marked for another month (an EMI paid early, salary for next month) */
+const mOf = t => t.forM || t.date.slice(0, 7);
+const nextM = k => addMonths(k.slice(0, 7), 1);
 const kindOf = c => { const b = D.budget.find(x => x.cat === c); return b ? b.kind : 'Want'; };
 const startKey = () => D.settings.start || '';
 function loanOut(l, left) { if (!left) return 0; const r = n0(l.rate) / 12, e = n0(l.emi); return r > 0 ? e * (1 - Math.pow(1 + r, -left)) / r : e * left; }
@@ -456,11 +464,12 @@ function loansNow() {
   return D.loans.map(l => {
     const pend = D.txns.filter(t => t.pending && t.type === 'EMI' && t.cat === l.name && t.date >= st).length;
     const left = Math.max(0, n0(l.left) - pend);
-    const paidThis = D.txns.some(t => t.type === 'EMI' && t.cat === l.name && t.date.slice(0, 7) === cm);
+    const paidThis = D.txns.some(t => t.type === 'EMI' && t.cat === l.name && mOf(t) === cm);
+    const ahead = D.txns.filter(t => t.type === 'EMI' && t.cat === l.name && mOf(t) > cm).length;   // months already paid in advance
     /* a loan whose first EMI is in a later month (sheet shows "From yyyy-mm") is not due yet */
-    const fm = /^From (\d{4}-\d{2})$/.exec(String(l.thisMonth || '')), from = fm && fm[1] > cm ? fm[1] : '';
+    const fm = /^From (\d{4}-\d{2})$/.exec(String(l.thisMonth || '')), fst = l.first || (fm && fm[1]) || '', from = fst > cm ? fst : '';
     return Object.assign({}, l, { leftNow: left, out: pend ? loanOut(l, left) : n0(l.outstanding), paidThis: paidThis, from: from,
-      due: left > 0 && !paidThis && !from, last: left ? (from ? addMonths(from, left - 1) : addMonths(cm, left - 1 + (paidThis ? 1 : 0))) : '' });
+      due: left > 0 && !paidThis && !from, last: left ? (from ? addMonths(from, left - 1) : addMonths(cm, left - 1 + (paidThis ? 1 : 0) + ahead)) : '', ahead: ahead });
   });
 }
 function cardsNow() {
@@ -489,7 +498,7 @@ function wealth() {
 }
 function calc(m) {
   const S = D.settings, cm = curMonth(), tk = todayKey();
-  const tx = D.txns.filter(t => t.date.slice(0, 7) === m);
+  const tx = D.txns.filter(t => mOf(t) === m);
   const sum = f => tx.filter(f).reduce((a, t) => a + t.amt, 0);
   const income = sum(t => t.type === 'Income'), exp = sum(t => t.type === 'Expense'), emiPaid = sum(t => t.type === 'EMI'), sav = sum(t => t.type === 'Savings');
   const wants = sum(t => t.type === 'Expense' && kindOf(t.cat) === 'Want');
@@ -509,7 +518,7 @@ function calc(m) {
   const dayNow = isCur ? Number(tk.slice(8)) : past ? days : 0, daysLeft = isCur ? days - dayNow + 1 : 0;
   const todaySpent = isCur ? sum(t => t.type === 'Expense' && t.date === tk) : 0;
   const safeToday = isCur ? (left + todaySpent) / daysLeft - todaySpent : 0;
-  const logged = new Set(tx.map(t => t.date)).size, logRate = dayNow ? logged / dayNow : 0;
+  const logged = new Set(tx.filter(t => t.date.slice(0, 7) === m).map(t => t.date)).size, logRate = dayNow ? logged / dayNow : 0;
   const needs = D.budget.filter(b => b.kind === 'Need').reduce((a, b) => a + n0(b.limit), 0);
   const activeEmi = W.L.filter(l => l.leftNow > 0).reduce((a, l) => a + n0(l.emi), 0);
   const efA = D.assets.find(a => a.name === 'Emergency fund'), ef = efA ? assetNow(efA) : 0, efTarget = n0(S.efMonths) * (needs + activeEmi);
@@ -566,7 +575,7 @@ const tabBtn = n => '<button data-p="' + n[0] + '" onclick="MD.tab(\'' + n[0] + 
 let hdrMonth = false;
 function tab(p, noHash) {
   const same = p === tabNow && $('tabs') && $('tabs').querySelector('.on');
-  navStack = []; viewM = curMonth(); entF = 'All';
+  navStack = []; viewM = curMonth(); entF = 'All'; viewD = '';
   show(p, noHash, 0, same);
 }
 const navIdx = p => NAV.findIndex(n => n[0] === p);
@@ -591,17 +600,41 @@ function show(p, noHash, y, smooth, dir) {
 }
 /* a link inside a screen: remember exactly where you were so Back returns there */
 function go(p) {
-  navStack.push({ p: tabNow, m: viewM, f: entF, y: $('main') ? $('main').scrollTop : 0 }); if (navStack.length > 10) navStack.shift();
-  show(p);
+  navStack.push({ p: tabNow, m: viewM, f: entF, d: viewD, y: $('main') ? $('main').scrollTop : 0 }); if (navStack.length > 10) navStack.shift();
+  viewD = ''; show(p);
 }
-function canBack() { return navStack.length ? 'link' : hdrMonth && viewM !== curMonth() ? 'month' : tabNow === 'activity' && entF !== 'All' ? 'filter' : ''; }
-function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
+function canBack() { return navStack.length ? 'link' : tabNow === 'activity' && viewD ? 'day' : hdrMonth && viewM !== curMonth() ? 'month' : tabNow === 'activity' && entF !== 'All' ? 'filter' : ''; }
+function backLabel() { const k = canBack(); return k === 'link' ? (NAV.find(n => n[0] === navStack[navStack.length - 1].p) || [0, 'Back'])[1] : k === 'day' ? 'Whole month' : k === 'month' ? 'This month' : k === 'filter' ? 'All entries' : ''; }
 function back() {
   const k = canBack();
-  if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; show(st.p, false, st.y, false, -1); }
+  if (k === 'link') { const st = navStack.pop(); viewM = st.m; entF = st.f; viewD = st.d || ''; show(st.p, false, st.y, false, -1); }
+  else if (k === 'day') { viewD = ''; render(); if (!quietNav) pageIn(0); }
   else if (k === 'month') { viewM = curMonth(); render(); if (!quietNav) pageIn(1); }
   else if (k === 'filter') { entF = 'All'; render(); if (!quietNav) pageIn(0); }
 }
+/* ---- day by day: hold a month arrow (or tap the month) to see single days in Activity ---- */
+let viewD = '';
+const firstDay = () => (D && D.since) || (firstMonth() + '-01');
+function dayFor(m) { return m === curMonth() ? todayKey() : m + '-' + pad(dim(m)); }
+function openDay(k) {
+  if (tabNow !== 'activity') { navStack.push({ p: tabNow, m: viewM, f: entF, d: viewD, y: $('main') ? $('main').scrollTop : 0 }); tabNow = ''; viewD = k; viewM = k.slice(0, 7); entF = 'All'; show('activity'); return; }
+  viewD = k; viewM = k.slice(0, 7); render(); pageIn(0);
+}
+function day(n) { if (!viewD) return; const k = addDays(viewD, n); if (k < firstDay() || k > todayKey()) return; viewD = k; viewM = k.slice(0, 7); render(); pageIn(n > 0 ? 1 : -1); }
+function toMonths() { if (!viewD) return; viewD = ''; render(); pageIn(0); }
+/* the month as a calendar: what you spent each day; tap a day to open it */
+function cal() {
+  const m = viewD ? viewD.slice(0, 7) : viewM, first = new Date(m + '-01T00:00'), lead = (first.getDay() + 6) % 7, n = dim(m), tk = todayKey(), fd = firstDay();
+  const by = {}; D.txns.forEach(t => { if (t.date.slice(0, 7) === m) { const o = by[t.date] || (by[t.date] = { s: 0, n: 0 }); o.n++; if (t.type === 'Expense') o.s += t.amt; } });
+  let cells = ''; for (let i = 0; i < lead; i++) cells += '<i></i>';
+  for (let d = 1; d <= n; d++) { const k = m + '-' + pad(d), o = by[k], off = k > tk || k < fd;
+    cells += '<button class="cd' + (k === tk ? ' now' : '') + (k === viewD ? ' on' : '') + (o ? ' has' : '') + '"' + (off ? ' disabled' : ' onclick="MD.pickDay(\'' + k + '\')"') + '><b>' + d + '</b><small>' + (o ? (o.s ? short(o.s) : o.n + '') : '') + '</small></button>'; }
+  sheet('<div class="hrow"><h2>' + mLabel(m, true) + '</h2>' + (viewD ? '<button class="link" onclick="MD.toMonths();MD.dismiss(true)">Whole month</button>' : '') + '</div>' +
+    '<div class="calh">' + ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => '<i>' + x + '</i>').join('') + '</div><div class="calg">' + cells + '</div>' +
+    '<div class="small mt">Amounts are what you spent that day. A number alone is how many entries.</div>', 'cal');
+}
+const short = v => v >= 100000 ? (v / 100000).toFixed(1).replace(/\.0$/, '') + 'L' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(Math.round(v));
+function pickDay(k) { closeSheet(true); openDay(k); }
 function firstMonth() { return D && D.since ? D.since.slice(0, 7) : curMonth(); }
 function month(k) { const n = addMonths(viewM, k); if (n < firstMonth() || n > curMonth()) return; viewM = n; render(); pageIn(k > 0 ? 1 : -1); }
 function header(title, opts) {
@@ -612,7 +645,9 @@ function header(title, opts) {
   return (canBack() ? '<button class="backl" onclick="MD.back()">' + ic('back') + esc(backLabel()) + '</button>' : '') +
     '<div class="hd"><h1>' + title + '</h1><div class="r">' + status + '<button class="icb" onclick="MD.settings()" aria-label="Settings">' + ic('settings') + '</button></div></div>' +
     (opts.sub ? '<div class="sub">' + opts.sub + '</div>' : '') +
-    (opts.month ? '<div class="mon"><button onclick="MD.month(-1)"' + (viewM <= firstMonth() ? ' disabled' : '') + ' aria-label="Previous month">' + ic('back') + '</button><b>' + mLabel(viewM, true) + '</b><button onclick="MD.month(1)"' + (viewM >= curMonth() ? ' disabled' : '') + ' aria-label="Next month">' + ic('next') + '</button></div>' : '');
+    (opts.month && tabNow === 'activity' && viewD
+      ? '<div class="mon day"><button onclick="MD.day(-1)" data-hold="dmon"' + (viewD <= firstDay() ? ' disabled' : '') + ' aria-label="Previous day">' + ic('back') + '</button><button class="lbl" onclick="MD.cal()"><b>' + dLabel(viewD) + (dLabel(viewD).indexOf(',') < 0 ? ', ' + Number(viewD.slice(8)) + ' ' + MN[Number(viewD.slice(5, 7)) - 1] : '') + '</b><small>Hold an arrow for months</small></button><button onclick="MD.day(1)" data-hold="dmon"' + (viewD >= todayKey() ? ' disabled' : '') + ' aria-label="Next day">' + ic('next') + '</button></div>'
+      : opts.month ? '<div class="mon"><button onclick="MD.month(-1)" data-hold="mday"' + (viewM <= firstMonth() ? ' disabled' : '') + ' aria-label="Previous month">' + ic('back') + '</button><button class="lbl" onclick="MD.cal()"><b>' + mLabel(viewM, true) + '</b><small>Tap for a day · hold an arrow for days</small></button><button onclick="MD.month(1)" data-hold="mday"' + (viewM >= curMonth() ? ' disabled' : '') + ' aria-label="Next month">' + ic('next') + '</button></div>' : '');
 }
 function render() {
   if (!D || !$('p-today')) return;
@@ -628,7 +663,7 @@ function fmtT(at) {
   return (h % 12 || 12) + ':' + pad(m) + (h < 12 ? ' am' : ' pm');
 }
 function txRow(t) {
-  const sub = [t.type === 'Expense' ? (t.mode || '') : TNAME[t.type] + (t.mode ? ' · ' + t.mode : ''), t.note].filter(Boolean).join(' · ');
+  const sub = [t.type === 'Expense' ? (t.mode || '') : TNAME[t.type] + (t.mode ? ' · ' + t.mode : ''), t.forM && t.forM !== t.date.slice(0, 7) ? 'for ' + mLabel(t.forM) : '', t.note].filter(Boolean).join(' · ');
   const inc = t.type === 'Income';
   return '<div class="row tap' + (t.pending || t.edited ? ' pend' : '') + '" data-hold="tx:' + esc(t.id) + '" onclick="MD.edit(\'' + esc(t.id) + '\')"><div class="t"><b>' + esc(t.cat) + '</b><small>' + esc(sub || ' ') + '</small></div>' +
     '<div class="a' + (inc ? ' ok' : '') + '">' + (inc ? '+' : '') + inr(t.amt) + '<small>' + dLabel(t.date) + (fmtT(t.at) ? ' · ' + fmtT(t.at) : '') + '</small></div></div>';
@@ -736,8 +771,18 @@ function renderToday() {
 
 /* ======================= ACTIVITY ======================= */
 function renderActivity() {
+  if (viewD && (viewD > todayKey() || viewD < firstDay())) viewD = '';
   const c = calc(viewM), F = ['All'].concat(TYPES.map(t => t[0]));
-  let tx = c.tx.slice(); if (entF !== 'All') tx = tx.filter(t => t.type === entF);
+  let tx = viewD ? D.txns.filter(t => t.date === viewD) : c.tx.slice(); if (entF !== 'All') tx = tx.filter(t => t.type === entF);
+  if (viewD) {
+    const sp = tx.filter(t => t.type === 'Expense').reduce((a, t) => a + t.amt, 0), inn = tx.filter(t => t.type === 'Income').reduce((a, t) => a + t.amt, 0);
+    const oth = tx.filter(t => t.type !== 'Expense' && t.type !== 'Income').reduce((a, t) => a + t.amt, 0);
+    $('p-activity').innerHTML = header('Activity', { month: true }) +
+      '<div class="card"><div class="grid"><div><div class="lbl">Spent</div><div class="v">' + inr(sp) + '</div></div><div><div class="lbl">' + (inn ? 'Money in' : 'EMIs, savings, bills') + '</div><div class="v' + (inn ? ' ok' : '') + '">' + inr(inn || oth) + '</div></div></div></div>' +
+      '<div class="scroll">' + F.map(f => '<button class="chip' + (entF === f ? ' on' : '') + '" onclick="MD.ef(\'' + f + '\')">' + (f === 'All' ? 'All' : TYPES.find(t => t[0] === f)[1]) + '</button>').join('') + '</div>' +
+      (tx.length ? rowsCard(tx.sort((a, b) => (b.at || '').localeCompare(a.at || '')).map(txRow)) : '<div class="card empty">Nothing logged on ' + dLabel(viewD) + '.</div>');
+    return;
+  }
   tx.sort((a, b) => b.date.localeCompare(a.date) || (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
   const days = {}; tx.forEach(t => (days[t.date] = days[t.date] || []).push(t));
   const out = c.exp + c.emiPaid + c.tx.filter(t => t.type === 'Card Payment').reduce((a, t) => a + t.amt, 0);
@@ -865,7 +910,7 @@ function add(pre) {
 }
 function edit(id) {
   const t = D.txns.find(x => x.id === id); if (!t) return; moreCats = true;
-  F = { id: id, type: t.type, amt: String(t.amt), cat: t.cat, mode: t.mode || '', date: t.date, note: t.note || '' };
+  F = { id: id, type: t.type, amt: String(t.amt), cat: t.cat, mode: t.mode || '', date: t.date, note: t.note || '', forM: t.forM && t.forM !== t.date.slice(0, 7) ? t.forM : '' };
   formSheet();
 }
 function readForm() { const a = $('fAmt'); if (a) F.amt = a.value.replace(/[^0-9.]/g, ''); const n = $('fNote'); if (n) F.note = n.value; }
@@ -899,6 +944,7 @@ function formSheet() {
     '<div class="f-l">When</div><div class="chips"><button class="chip' + (F.date === todayKey() ? ' on' : '') + '" onclick="MD.fset(\'date\',\'' + todayKey() + '\')">Today</button>' +
       '<button class="chip' + (F.date === yKey() ? ' on' : '') + '" onclick="MD.fset(\'date\',\'' + yKey() + '\')">Yesterday</button>' +
       '<label class="chip datechip' + (dateIsOther ? ' on' : '') + '">' + (dateIsOther ? dLabel(F.date) : 'Pick a date') + '<input type="date" max="' + todayKey() + '" value="' + F.date + '" onchange="if(this.value)MD.fset(\'date\',this.value)"></label></div>' +
+    (FOR_TYPES[F.type] ? '<div class="f-l">Counts for</div><div class="chips">' + [F.date.slice(0, 7), nextM(F.date)].map(m => '<button class="chip' + ((F.forM || F.date.slice(0, 7)) === m ? ' on' : '') + '" onclick="MD.fset(\'forM\',\'' + m + '\')">' + mLabel(m) + (m !== F.date.slice(0, 7) ? '<small>' + FOR_TYPES[F.type] + '</small>' : '') + '</button>').join('') + '</div>' : '') +
     '<div class="f-l">Note</div><input class="f" id="fNote" placeholder="Optional" value="' + esc(F.note) + '" autocomplete="off">' +
     '<div id="fHint"></div>' +
     (F.id ? '<button class="btn ghost mt" style="color:var(--bad)" onclick="if(MD.sure(this,\'Tap again to delete\'))MD.del(\'' + esc(F.id) + '\')">Delete this entry</button>' : '') +
@@ -920,11 +966,17 @@ function newCatSave() {
   }
   F.cat = hit || nm; F.adding = false; moreCats = true; formSheet(); hint();
 }
+/* an EMI paid early, or salary that arrives on the 30th, can count for next month */
+const FOR_TYPES = { EMI: 'paid early', Income: 'next month\'s money' };
 function famt(v) { F.amt = v.replace(/[^0-9.]/g, ''); hint(); }
 function fset(k, v) {
   readForm();
-  if (k === 'type') { if (v !== F.type) { F.type = v; F.cat = ''; F.mode = defaultMode(v); F.adding = false; } }
+  if (k === 'type') { if (v !== F.type) { F.type = v; F.cat = ''; F.mode = defaultMode(v); F.adding = false; F.forM = ''; } }
   else F[k] = v;
+  if (k === 'forM' && v === F.date.slice(0, 7)) F.forM = '';
+  if (k === 'date' && F.forM && F.forM !== nextM(v) ) F.forM = '';
+  /* this month's EMI for the loan is already logged: this one is most likely next month's */
+  if (k === 'cat' && F.type === 'EMI' && !F.id) { const l = loansNow().find(x => x.name === v); F.forM = l && l.paidThis && F.date.slice(0, 7) === curMonth() ? nextM(F.date) : ''; }
   if (k === 'cat' && F.type === 'EMI' && !n0(F.amt)) { const l = D.loans.find(x => x.name === v); if (l && l.emi) F.amt = String(l.emi); }
   if (k === 'cat' && F.type === 'Card Payment' && !n0(F.amt)) { const cc = cardsNow().find(x => x.name === v); if (cc && cc.out > 0) F.amt = String(Math.round(cc.out)); }
   const top = $('sheetBox').scrollTop; formSheet(); $('sheetBox').scrollTop = top;
@@ -942,7 +994,7 @@ function hint() {
   }
   if (F.type === 'Savings' && F.cat && D.assets.some(a => a.name === F.cat)) { msg = 'Adds to your ' + F.cat + ' balance in Accounts.'; calm = true; }
   if (F.type === 'Card Payment') { msg = 'Paying the bill isn\'t new spending. Your card spends were counted when you made them.'; calm = true; }
-  if (F.type === 'EMI' && F.cat) { const l = loansNow().find(x => x.name === F.cat); if (l && l.paidThis && !F.id) { msg = 'An EMI for this loan is already logged this month.'; } }
+  if (F.type === 'EMI' && F.cat) { const l = loansNow().find(x => x.name === F.cat); if (l && l.paidThis && !F.id) { msg = F.forM ? 'This month\'s EMI is already logged, so this one counts for ' + mLabel(F.forM) + '.' : 'An EMI for this loan is already logged this month.'; calm = !!F.forM; } }
   w.innerHTML = msg ? '<div class="hint' + (calm ? ' ok' : '') + '">' + esc(msg) + '</div>' : '';
 }
 function fsave() {
@@ -952,9 +1004,13 @@ function fsave() {
   if (!F.cat) { toast('Pick ' + ({ Expense: 'a category', Income: 'a source', Savings: 'where it goes', EMI: 'the loan', 'Card Payment': 'the card' }[F.type]), true); return; }
   if (F.mode) LS.set('md_mode_' + F.type, F.mode);
   if (F.multi != null && M) { M.items[F.multi] = { type: F.type, amount: amt, cat: F.cat, mode: F.mode, date: F.date, note: F.note }; F = null; manySheet(); return; }
-  if (F.id) { queue({ action: 'editTxn', cid: F.id, fields: { date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note } }); done(); toast('Updated'); return; }
+  const forM = FOR_TYPES[F.type] && F.forM && F.forM !== F.date.slice(0, 7) ? F.forM : '';
+  if (forM && !needCode('1.7.0')) return;
+  if (F.id) { const was = (D.txns.find(t => t.id === F.id) || {}).forM || ''; const fl = { date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note }; if (forM !== was) { if (!needCode('1.7.0')) return; fl.forM = forM; }
+    queue({ action: 'editTxn', cid: F.id, fields: fl }); done(); toast('Updated'); return; }
   const before = wealth(), f = Object.assign({}, F, { amt: amt });
-  queue({ action: 'addTxn', cid: 't' + uid(), date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note, at: F.at || new Date().toISOString() });
+  const nop = { action: 'addTxn', cid: 't' + uid(), date: F.date, type: F.type, category: F.cat, amount: amt, mode: F.mode, note: F.note, at: F.at || new Date().toISOString() }; if (forM) nop.forM = forM;
+  queue(nop);
   done(); afterLog(f, before);
 }
 function afterLog(f, before) {
@@ -1631,7 +1687,7 @@ function saveSetting(k) {
   queue({ action: 'setSetting', key: k, value: v }); done(); toast('Saved');
 }
 function cardFirst() { const k = D.cards[0]; if (k) card(k.name); else toast('No card in the sheet yet'); }
-function goAct(f) { navStack.push({ p: tabNow, m: viewM, f: entF, y: $('main') ? $('main').scrollTop : 0 }); entF = f; show('activity'); }
+function goAct(f) { navStack.push({ p: tabNow, m: viewM, f: entF, d: viewD, y: $('main') ? $('main').scrollTop : 0 }); entF = f; viewD = ''; show('activity'); }
 /* ---- Accounts: every loan, card and thing you own can be renamed, changed or removed ---- */
 /* a field the user emptied is sent as '' (clears it in the sheet); untouched fields are not sent */
 const fv = (id, old) => { const v = val(id); if (v === '') return old == null || old === '' ? undefined : ''; return n0(v); };
@@ -1651,7 +1707,8 @@ function loan(name) {
     '<div class="f-l">What it was for</div><input class="f" id="lPur" value="' + esc(L.purpose || '') + '" placeholder="Optional" autocomplete="off">' +
     '<div class="two"><div><div class="f-l">EMI</div>' + numIn('lEmi', L.emi || '', '₹') + '</div><div><div class="f-l">EMI day</div>' + numIn('lDay', L.day, 'e.g. 5') + '</div>' +
     '<div><div class="f-l">Interest % a year</div>' + numIn('lRate', L.rate != null ? Math.round(L.rate * 10000) / 100 : '', 'e.g. 13 (0 if none)') + '</div><div><div class="f-l">EMIs left on ' + esc(dLabel(startKey() || todayKey())) + '</div>' + numIn('lLeft', L.leftStart || '', 'e.g. 24') + '</div>' +
-    '<div><div class="f-l">Amount borrowed</div>' + numIn('lPrin', L.principal, 'Optional') + '</div></div>' +
+    '<div><div class="f-l">Amount borrowed</div>' + numIn('lPrin', L.principal, 'Optional') + '</div><div><div class="f-l">Next EMI from</div><input class="f" id="lFirst" type="month" value="' + esc(L.first || '') + '"></div></div>' +
+    '<div class="small mt">Set "Next EMI from" when the next payment is in a later month (a new loan, or you paid ahead). Until then it isn\'t due.</div>' +
     '<div class="small mt">From your loan statement. EMIs you mark paid count down from here.' + (startKey() && todayKey() < startKey() ? ' Tracking starts ' + dLabel(startKey()) + '.' : '') + '</div>' +
     '<button class="btn ' + (name ? 'mt' : 'pri mt') + '" data-v="' + esc(name || '') + '" onclick="MD.saveLoan(this.dataset.v)">' + (name ? 'Save changes' : 'Add loan') + '</button>' +
     (name ? '<button class="btn ghost mt" style="color:var(--bad)" data-v="' + esc(name) + '" onclick="MD.delLoan(this)">Remove this loan</button>' +
@@ -1672,6 +1729,7 @@ function saveLoan(name) {
   if (!name && !(n0(f.emi) > 0)) { toast('Enter the EMI', true); return; }
   if (!name && !(n0(f.leftStart) > 0)) { toast('Enter how many EMIs are left', true); return; }
   if (f.purpose === (L.purpose || '')) delete f.purpose;
+  const fst = val('lFirst'); if (fst !== (L.first || '')) { if (!needCode('1.7.0')) return; f.first = fst; }
   const op = { action: 'setLoan', name: name || nm, fields: f }; if (name && nm !== name) { if (!needCode('1.6.0')) return; op.rename = nm; }
   queue(op); done(); toast(op.rename ? 'Renamed. Its EMIs moved with it' : name ? 'Loan saved' : 'Loan added');
 }
@@ -1835,7 +1893,9 @@ function openHold(k, x, y) {
   if (k === 'plus') {
     const u = usage(), top = D.budget.map(b => b.cat).sort((a, b) => (u['Expense|' + b] || 0) - (u['Expense|' + a] || 0)).slice(0, 5);
     items = [['Speak an entry', () => voice()]].concat(top.map(c => [c, () => add({ type: 'Expense', cat: c })])).concat([['Income', () => add({ type: 'Income' })], ['Save', () => add({ type: 'Savings' })]]);
-  } else if (k.indexOf('tx:') === 0) { const id = k.slice(3); items = [['Log this again', () => repeat(id)], ['Edit', () => edit(id)], ['Delete', () => del(id), 'd']]; }
+  } else if (k === 'mday') { openDay(dayFor(viewM)); return; }
+  else if (k === 'dmon') { toMonths(); return; }
+  else if (k.indexOf('tx:') === 0) { const id = k.slice(3); items = [['Log this again', () => repeat(id)], ['Edit', () => edit(id)], ['Delete', () => del(id), 'd']]; }
   if (!items.length) return;
   const m = $('qm'); m.innerHTML = items.map((it, i) => '<button data-i="' + i + '" class="' + (it[2] || '') + '">' + esc(it[0]) + '</button>').join('');
   m.querySelectorAll('button').forEach(b => b.onclick = () => { $('q').classList.remove('on'); items[b.dataset.i][1](); });
@@ -1948,7 +2008,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, delBudget, planBudget, plSet, plKind, plDel, plAdd, plFit, plSave, editSetting, saveSetting, cardFirst, goAct, month, add, edit, del, fset, famt, fsave, more, newCat, newCatSave, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, delLoan, payEmi, card, saveCard, delCard, payCard, asset, saveAsset, delAsset, sure, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, delBudget, planBudget, plSet, plKind, plDel, plAdd, plFit, plSave, editSetting, saveSetting, cardFirst, goAct, month, add, edit, del, fset, famt, fsave, more, newCat, newCatSave, ef: f => { entF = f; render(); }, day, cal, pickDay, toMonths, editBudget, saveBudget, loan, saveLoan, delLoan, payEmi, card, saveCard, delCard, payCard, asset, saveAsset, delAsset, sure, snap,
   settings, saveSettings, saveConn, peek, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);
