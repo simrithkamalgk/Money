@@ -107,7 +107,16 @@ body.dim #sbar{background-color:color-mix(in srgb,var(--bg),#000 55%)}
 .row .a{text-align:right;white-space:nowrap;font-weight:500}
 .row .a small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
 .row .go{color:var(--faint);width:16px;height:16px}
-.row.tap:active{opacity:.6}
+.row.tap:active,.kv.tap:active,.card.tap:active,.grid .tap:active{opacity:.6}
+.kv.tap,.card.tap,.grid .tap{cursor:pointer}.kv.tap span::after{content:'›';margin-left:6px;color:var(--faint)}
+/* budget planner */
+.pl-sum{position:sticky;top:-11px;z-index:2;background:var(--bg);margin:0 -16px 4px;padding:10px 16px 12px;border-bottom:1px solid var(--line)}
+.pl-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}.pl-row:first-child{border-top:0}
+.pl-row .nm{flex:1;min-width:0;background:none;border:0;color:var(--text);font:inherit;font-size:15px;padding:6px 0}
+.pl-row .lm{width:92px;flex:none;text-align:right;background:var(--card2);border:0;border-radius:10px;color:var(--text);font:inherit;font-size:15px;padding:8px 10px;font-variant-numeric:tabular-nums}
+.pl-row .kd{flex:none;font-size:12px;padding:6px 8px;border-radius:999px;background:var(--card2);color:var(--sub)}.pl-row .kd.need{color:var(--acc)}
+.pl-row.gone{opacity:.4}.pl-row.gone .nm{text-decoration:line-through}
+.pl-row .spent{display:block;font-size:12px;color:var(--faint)}
 .row .act{color:var(--acc);font-weight:600;font-size:14.5px;padding:8px 0 8px 10px}
 .pend{opacity:.55}
 .cat .bar{margin-top:8px;height:4px}
@@ -282,7 +291,7 @@ a.row{color:inherit;text-decoration:none;border-top:1px solid var(--line)}
 <div class="toast" id="toast"></div>
 <script>
 'use strict';
-const VERSION = '2.8.1';
+const VERSION = '2.9.0';
 const $ = id => document.getElementById(id);
 const LS = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
              set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -352,6 +361,12 @@ function applyLocal(op) {
     if (t) { if (f.date) t.date = f.date; if (f.type) t.type = f.type; if (f.category) t.cat = f.category; if (f.amount != null) t.amt = n0(f.amount); if (f.mode != null) t.mode = f.mode; if (f.note != null) t.note = f.note; if (!t.pending) t.edited = true; } }
   if (op.action === 'deleteTxn') D.txns = tx.filter(t => t.id !== op.cid);
   if (op.action === 'setAsset') { let a = D.assets.find(x => x.name === op.name); if (!a) D.assets.push(a = { name: op.name, type: op.type || 'Other' }); a.value = n0(op.value); a.updated = todayKey(); a.added = 0; }
+  if (op.action === 'setBudget' && op.rename && op.rename !== op.cat) {
+    const b0 = D.budget.find(x => x.cat === op.cat); if (b0 && !D.budget.some(x => x.cat === op.rename)) b0.cat = op.rename;
+    D.txns.forEach(t => { if (t.type === 'Expense' && t.cat === op.cat) t.cat = op.rename; });
+    op = Object.assign({}, op, { cat: op.rename });
+  }
+  if (op.action === 'delBudget') D.budget = D.budget.filter(x => x.cat !== op.cat);
   if (op.action === 'setBudget') { let b = D.budget.find(x => x.cat === op.cat); if (!b) D.budget.push(b = { cat: op.cat, kind: op.kind || 'Want', limit: 0 }); if (op.limit != null) b.limit = n0(op.limit); if (op.kind) b.kind = op.kind; }
   if (op.action === 'setLoan') { let l = D.loans.find(x => x.name === op.name); const f = op.fields;
     if (!l) D.loans.push(l = { name: op.name, paid: 0, left: 0, leftStart: 0, outstanding: 0, emi: 0 });
@@ -501,16 +516,17 @@ function calc(m) {
   return { m, tx, income, inc, exp, emiPaid, emiDue, sav, savGoal, wants, budget, limits, free, plan, left, isCur, past, days, dayNow, daysLeft, todaySpent, safeToday,
     logged, W, ef, efTarget, rules, score: rules.filter(r => r.s === 'ok').length };
 }
+const RULE_GO = ['MD.planBudget()', 'MD.editSetting(\'savingsTarget\')', 'MD.editSetting(\'wantsCap\')', 'MD.editSetting(\'maxUtil\')', 'MD.cardFirst()', 'MD.editSetting(\'maxEmi\')', 'MD.editSetting(\'logTarget\')', 'MD.planBudget()'];
 const SLABEL = { ok: 'On track', prog: 'In progress', warn: 'Close to the limit', bad: 'Off track', wait: 'Needs info' };
 function milestones(c) {
   const W = c.W, out = [], tf = W.L.find(l => /^Techfino/i.test(l.name));
-  if (tf) out.push({ t: 'Clear Techfino and get the NOC', s: tf.leftNow === 0 ? 'ok' : todayKey() <= '2026-12-05' ? 'wait' : 'bad', d: tf.leftNow === 0 ? 'Paid. Ask Techfino for the NOC.' : inr(tf.emi) + ' due by 5 Dec 2026' });
-  out.push({ t: 'Build the emergency fund', s: !c.efTarget ? 'wait' : c.ef >= c.efTarget ? 'ok' : c.ef > 0 ? 'prog' : 'wait', d: inr(c.ef) + ' of ' + inr(c.efTarget) });
+  if (tf) out.push({ o: 'MD.loan(\'' + esc(tf.name) + '\')', t: 'Clear Techfino and get the NOC', s: tf.leftNow === 0 ? 'ok' : todayKey() <= '2026-12-05' ? 'wait' : 'bad', d: tf.leftNow === 0 ? 'Paid. Ask Techfino for the NOC.' : inr(tf.emi) + ' due by 5 Dec 2026' });
+  out.push({ o: 'MD.asset(\'Emergency fund\')', t: 'Build the emergency fund', s: !c.efTarget ? 'wait' : c.ef >= c.efTarget ? 'ok' : c.ef > 0 ? 'prog' : 'wait', d: inr(c.ef) + ' of ' + inr(c.efTarget) });
   const openingSet = W.C.some(x => x.opening != null);
-  out.push({ t: 'Pay off the credit card', s: !openingSet ? 'wait' : W.card <= 0 ? 'ok' : 'prog', d: openingSet ? inr(W.card) + ' to go' : 'Add the card balance first' });
+  out.push({ o: 'MD.cardFirst()', t: 'Pay off the credit card', s: !openingSet ? 'wait' : W.card <= 0 ? 'ok' : 'prog', d: openingSet ? inr(W.card) + ' to go' : 'Add the card balance first' });
   const longest = W.L.filter(l => l.leftNow > 0).sort((a, b) => b.leftNow - a.leftNow)[0];
-  out.push({ t: 'Be debt-free', s: W.loans <= 0 ? 'ok' : 'prog', d: W.loans > 0 ? inr(W.loans) + ' left · last EMI ' + (longest ? mLabel(longest.last) : '') : 'No loans left' });
-  out.push({ t: 'Net worth above zero', s: W.nw > 0 ? 'ok' : W.assets === 0 ? 'wait' : 'prog', d: inr(W.nw) });
+  out.push({ o: longest ? 'MD.loan(\'' + esc(longest.name) + '\')' : '', t: 'Be debt-free', s: W.loans <= 0 ? 'ok' : 'prog', d: W.loans > 0 ? inr(W.loans) + ' left · last EMI ' + (longest ? mLabel(longest.last) : '') : 'No loans left' });
+  out.push({ o: 'MD.asset()', t: 'Net worth above zero', s: W.nw > 0 ? 'ok' : W.assets === 0 ? 'wait' : 'prog', d: inr(W.nw) });
   return out;
 }
 
@@ -666,10 +682,10 @@ function streak() {
 /* ======================= TODAY ======================= */
 function upcoming(c) {
   const S = D.settings, items = [];
-  if (!c.income && n0(S.income)) items.push({ t: 'Salary', s: 'Not logged this month', a: 'Log ' + inr(S.income), f: 'MD.add({type:\'Income\',cat:\'Salary\',amt:\'' + n0(S.income) + '\'})' });
+  if (!c.income && n0(S.income)) items.push({ o: 'MD.editSetting(\'income\')', t: 'Salary', s: 'Not logged this month', a: 'Log ' + inr(S.income), f: 'MD.add({type:\'Income\',cat:\'Salary\',amt:\'' + n0(S.income) + '\'})' });
   c.W.L.filter(l => l.due).sort((a, b) => n0(a.day || 40) - n0(b.day || 40)).forEach(l =>
-    items.push({ t: l.name, s: 'EMI ' + inr(l.emi) + (l.day ? ' · due on the ' + l.day + nth(l.day) : ' · due this month'), a: 'Mark paid', f: 'MD.payEmi(this.dataset.v)', v: l.name }));
-  c.W.C.filter(k => k.out > 0).forEach(k => items.push({ t: 'Card bill', s: inr(k.out) + (k.dueIn != null ? (k.dueIn === 0 ? ' · due today' : ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's')) : ' · add the due date'), a: 'Pay', f: 'MD.payCard(this.dataset.v)', v: k.name }));
+    items.push({ o: 'MD.loan(this.dataset.v)', t: l.name, s: 'EMI ' + inr(l.emi) + (l.day ? ' · due on the ' + l.day + nth(l.day) : ' · due this month'), a: 'Mark paid', f: 'MD.payEmi(this.dataset.v)', v: l.name }));
+  c.W.C.filter(k => k.out > 0).forEach(k => items.push({ o: 'MD.card(this.dataset.v)', t: 'Card bill', s: inr(k.out) + (k.dueIn != null ? (k.dueIn === 0 ? ' · due today' : ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's')) : ' · add the due date'), a: 'Pay', f: 'MD.payCard(this.dataset.v)', v: k.name }));
   return items.slice(0, 5);
 }
 function renderToday() {
@@ -685,14 +701,14 @@ function renderToday() {
     '<div><b>' + inr(p.exp) + '</b>spent of ' + inr(p.plan) + '</div><div><b>' + inr(p.sav) + '</b>saved · ' + pct(p.inc ? p.sav / p.inc : 0) + '</div><div><b>' + p.score + ' of ' + p.rules.length + '</b>habits</div></div></div>'; }
   $('p-today').innerHTML = header('Today', { sub: greeting() + ' · ' + DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MNL[d.getMonth()] }) +
     '<div class="quote" onclick="MD.nq(this)">' + quoteHTML() + '</div>' + recap +
-    '<div class="card"><div class="lbl">Safe to spend today</div><div class="big ' + (good ? '' : 'bad') + '">' + inr(c.safeToday) + '</div>' +
+    '<div class="card tap" onclick="MD.go(\'budget\')"><div class="lbl">Safe to spend today</div><div class="big ' + (good ? '' : 'bad') + '">' + inr(c.safeToday) + '</div>' +
       '<div class="small">' + (c.left >= 0 ? inr(c.left) + ' left this month' : inr(-c.left) + ' over this month\'s plan') + ' · ' + c.daysLeft + ' day' + (c.daysLeft === 1 ? '' : 's') + ' to go</div>' +
       bar(c.plan ? c.exp / c.plan : (c.exp ? 1 : 0), c.exp > c.plan ? 'var(--bad)' : '') +
       '<div class="small" style="margin-top:8px">' + inr(c.exp) + ' spent of ' + inr(c.plan) + ' plan</div>' + planNote + '</div>' +
-    (up.length ? '<div class="sec"><span>Coming up</span></div>' + rowsCard(up.map(u => '<div class="row"><div class="t"><b>' + esc(u.t) + '</b><small>' + esc(u.s) + '</small></div><button class="act" onclick="' + u.f + '"' + (u.v ? ' data-v="' + esc(u.v) + '"' : '') + '>' + u.a + '</button></div>')) : '') +
+    (up.length ? '<div class="sec"><span>Coming up</span></div>' + rowsCard(up.map(u => '<div class="row tap" onclick="' + u.o + '"' + (u.v ? ' data-v="' + esc(u.v) + '"' : '') + '><div class="t"><b>' + esc(u.t) + '</b><small>' + esc(u.s) + '</small></div><button class="act" onclick="event.stopPropagation();' + u.f + '"' + (u.v ? ' data-v="' + esc(u.v) + '"' : '') + '>' + u.a + '</button></div>')) : '') +
     '<div class="sec"><span>' + MNL[d.getMonth()] + '</span></div><div class="card"><div class="grid">' +
-      '<div><div class="lbl">Income</div><div class="v ok">' + inr(c.income) + '</div></div><div><div class="lbl">Spent</div><div class="v">' + inr(c.exp) + '</div></div>' +
-      '<div><div class="lbl">EMIs paid</div><div class="v">' + inr(c.emiPaid) + '<span class="small"> / ' + inr(c.emiDue) + '</span></div></div><div><div class="lbl">Saved</div><div class="v">' + inr(c.sav) + '<span class="small"> / ' + inr(c.savGoal) + '</span></div></div></div></div>' +
+      '<div class="tap" onclick="MD.goAct(\'Income\')"><div class="lbl">Income</div><div class="v ok">' + inr(c.income) + '</div></div><div class="tap" onclick="MD.goAct(\'Expense\')"><div class="lbl">Spent</div><div class="v">' + inr(c.exp) + '</div></div>' +
+      '<div class="tap" onclick="MD.goAct(\'EMI\')"><div class="lbl">EMIs paid</div><div class="v">' + inr(c.emiPaid) + '<span class="small"> / ' + inr(c.emiDue) + '</span></div></div><div class="tap" onclick="MD.goAct(\'Savings\')"><div class="lbl">Saved</div><div class="v">' + inr(c.sav) + '<span class="small"> / ' + inr(c.savGoal) + '</span></div></div></div></div>' +
     '<div class="card" onclick="MD.go(\'budget\');setTimeout(()=>{const h=document.getElementById(\'habits\');if(h)h.scrollIntoView({block:\'start\'})},30)"><div class="hd" style="min-height:0"><div><div class="lbl">Habits this month</div><div class="mid">' + c.score + ' of ' + c.rules.length + '</div></div>' + ic('next', 'go') + '</div>' +
       '<div class="dots">' + c.rules.map(r => '<i class="d-' + r.s + '"></i>').join('') + '</div>' +
       (st >= 2 ? '<div class="small" style="margin-top:10px">Logged ' + st + ' days in a row' + (st >= 7 ? '. Keep it going.' : '') + '</div>' : '') +
@@ -731,13 +747,14 @@ function renderBudget() {
   };
   $('p-budget').innerHTML = header('Budget', { month: true }) +
     '<div class="card"><div class="lbl">Spent this month</div><div class="mid">' + inr(c.exp) + ' <span class="small">of ' + inr(c.plan) + ' plan</span></div>' + bar(c.plan ? c.exp / c.plan : 0, c.exp > c.plan ? 'var(--bad)' : '') +
-      '<div class="kv mt"><span>Income</span><b>' + inr(c.inc) + '</b></div><div class="kv"><span>− EMIs</span><b>' + inr(c.emiDue) + '</b></div><div class="kv"><span>− Savings goal</span><b>' + inr(c.savGoal) + '</b></div>' +
-      '<div class="kv" style="border-top:1px solid var(--line);margin-top:4px;padding-top:12px"><span>Free to spend</span><b>' + inr(Math.max(0, c.free)) + '</b></div><div class="kv"><span>Category limits</span><b>' + inr(c.limits) + '</b></div>' +
-      '<div class="small" style="margin-top:6px">Your plan is the smaller of the two' + (c.free < c.limits ? '. Lower some limits so they fit.' : '.') + '</div></div>' +
+      '<div class="kv mt tap" onclick="MD.editSetting(\'income\')"><span>Income</span><b>' + inr(c.inc) + '</b></div><div class="kv tap" onclick="MD.tab(\'accounts\')"><span>− EMIs</span><b>' + inr(c.emiDue) + '</b></div><div class="kv tap" onclick="MD.editSetting(\'savingsTarget\')"><span>− Savings goal</span><b>' + inr(c.savGoal) + '</b></div>' +
+      '<div class="kv" style="border-top:1px solid var(--line);margin-top:4px;padding-top:12px"><span>Free to spend</span><b>' + inr(Math.max(0, c.free)) + '</b></div><div class="kv tap" onclick="MD.planBudget()"><span>Category limits</span><b>' + inr(c.limits) + '</b></div>' +
+      '<div class="small" style="margin-top:6px">Your plan is the smaller of the two' + (c.free < c.limits ? '. Lower some limits so they fit.' : '.') + '</div>' +
+      '<button class="btn mt" onclick="MD.planBudget()">Edit budget</button></div>' +
     group('Need', 'Needs') + group('Want', 'Wants') + group('Other', 'Not in your budget') +
     '<button class="btn mt" onclick="MD.editBudget()">Add a category</button>' +
     '<div class="sec" id="habits"><span>Habits · ' + c.score + ' of ' + c.rules.length + '</span></div>' +
-    rowsCard(c.rules.map(r => '<div class="row"><i class="dot d-' + r.s + '"></i><div class="t"><b>' + esc(r.t) + '</b><small>' + esc(r.d) + '</small></div><div class="a"><small>' + SLABEL[r.s] + '</small></div></div>'));
+    rowsCard(c.rules.map((r, i) => '<div class="row tap" onclick="' + RULE_GO[i] + '"><i class="dot d-' + r.s + '"></i><div class="t"><b>' + esc(r.t) + '</b><small>' + esc(r.d) + '</small></div><div class="a"><small>' + SLABEL[r.s] + '</small></div></div>'));
 }
 
 /* ======================= ACCOUNTS ======================= */
@@ -764,7 +781,7 @@ function renderAccounts() {
     rowsCard(D.assets.map(a => { const v = assetNow(a), add = v - n0(a.value);
       return '<div class="row tap" data-v="' + esc(a.name) + '" onclick="MD.asset(this.dataset.v)"><div class="t"><b>' + esc(a.name) + '</b><small>' + (a.value == null && !add ? 'Tap to add the value' : (a.updated ? 'Updated ' + dLabel(a.updated) : '') + (add > 0 ? (a.updated ? ' · ' : '') + '+' + inr(add) + ' saved since' : '')) + '</small></div><div class="a">' + (a.value == null && !add ? '<span class="link">Add</span>' : inr(v)) + '</div></div>'; })) +
     '<button class="btn mt" onclick="MD.asset()">Add something you own</button>' +
-    '<div class="sec"><span>Milestones</span></div>' + rowsCard(ms.map(r => '<div class="row"><i class="dot d-' + r.s + '"></i><div class="t"><b>' + esc(r.t) + '</b><small>' + esc(r.d) + '</small></div><div class="a"><small>' + SLABEL[r.s] + '</small></div></div>'));
+    '<div class="sec"><span>Milestones</span></div>' + rowsCard(ms.map(r => '<div class="row' + (r.o ? ' tap" onclick="' + r.o : '') + '"><i class="dot d-' + r.s + '"></i><div class="t"><b>' + esc(r.t) + '</b><small>' + esc(r.d) + '</small></div><div class="a"><small>' + SLABEL[r.s] + '</small></div></div>'));
 }
 
 /* ======================= panels ======================= */
@@ -796,7 +813,7 @@ function dismiss(instant, v) {
   if (curSheet === 'mone' && M) { F = null; manySheet(); return; }                   // back to the list of entries
   if (curSheet === 'many') { M = null; closeSheet(instant, v); toast('Not saved'); return; }
   if (curSheet === 'add' && F && !F.id) { readForm(); const dr = Object.assign({}, F); delete dr.heard; delete dr.missing; delete dr.via; LS.set('md_draft', (F.amt || F.note) ? dr : null); }
-  else if (curSheet && ['add', 'edit', 'settings', 'many', 'mone'].indexOf(curSheet) < 0) {
+  else if (curSheet && ['add', 'edit', 'settings', 'many', 'mone', 'plan'].indexOf(curSheet) < 0) {
     const vals = {}; $('sheetBox').querySelectorAll('input[id]').forEach(e => { if (e.value !== '' && e.value !== e.defaultValue) vals[e.id] = e.value; });
     const d = LS.get('md_drafts', {}); if (Object.keys(vals).length) d[curSheet] = vals; else delete d[curSheet]; LS.set('md_drafts', d);
   }
@@ -1481,18 +1498,106 @@ const val = id => { const e = $(id); return e ? e.value.trim() : ''; };
 const opt = id => val(id) === '' ? undefined : n0(val(id));
 function editBudget(cat) {
   const b = D.budget.find(x => x.cat === cat), isNew = !b;
+  const c = calc(viewM), ent = cat ? c.tx.filter(t => t.type === 'Expense' && t.cat === cat).sort((a, x) => x.date.localeCompare(a.date)) : [];
   sheet('<h2>' + (cat ? esc(cat) : 'New category') + '</h2>' +
-    (cat ? '' : '<div class="f-l">Name</div><input class="f" id="bName" placeholder="e.g. Pets" autocomplete="off">') +
+    (b || !cat ? '<div class="f-l">Name</div><input class="f" id="bName" value="' + esc(cat || '') + '" placeholder="e.g. Pets" autocomplete="off">' : '') +
     '<div class="f-l">Monthly limit</div>' + numIn('bLim', b ? b.limit : '', '₹') +
     '<div class="f-l">Is it a need or a want?</div><div class="seg" id="bKind">' + ['Need', 'Want'].map(k => '<button class="' + ((b ? b.kind : 'Want') === k ? 'on' : '') + '" onclick="this.parentNode.querySelectorAll(\'button\').forEach(x=>x.classList.remove(\'on\'));this.classList.add(\'on\')">' + k + '</button>').join('') + '</div>' +
     '<div class="small mt">Needs: rent, groceries, bills, fuel. Wants: eating out, shopping, outings.</div>' +
+    (ent.length ? '<div class="sec"><span>' + mLabel(viewM) + ' · ' + ent.length + ' entr' + (ent.length === 1 ? 'y' : 'ies') + '</span><span>' + inr(ent.reduce((a, t) => a + n0(t.amt), 0)) + '</span></div>' +
+      '<div class="card tight">' + ent.slice(0, 30).map(txRow).join('') + '</div><div class="small" style="margin:2px 4px">Tap an entry to change or move it.</div>' : '') +
+    (b ? '<button class="btn mt" style="color:var(--bad)" id="bDel" data-v="' + esc(cat) + '" onclick="MD.delBudget(this)">Remove from budget</button>' : '') +
     '<div class="sbtn"><button class="btn pri" data-v="' + esc(cat || '') + '" onclick="MD.saveBudget(this.dataset.v)">' + (isNew && cat ? 'Add to budget' : 'Save') + '</button></div>', 'budget:' + (cat || ''));
 }
 function saveBudget(cat) {
-  const name = cat || val('bName'); if (!name) { toast('Give it a name', true); return; }
-  const on = document.querySelector('#bKind .on');
-  queue({ action: 'setBudget', cat: name, limit: n0(val('bLim')), kind: on ? on.textContent : 'Want' }); done(); toast('Budget saved');
+  const name = val('bName') || cat; if (!name) { toast('Give it a name', true); return; }
+  if (name !== cat && D.budget.some(x => x.cat.toLowerCase() === name.toLowerCase())) { toast(name + ' is already a category', true); return; }
+  const on = document.querySelector('#bKind .on'), op = { action: 'setBudget', cat: cat || name, limit: n0(val('bLim')), kind: on ? on.textContent : 'Want' };
+  if (cat && name !== cat && D.budget.some(x => x.cat === cat)) op.rename = name;
+  queue(op); done(); toast(op.rename ? 'Renamed to ' + name + '. Past entries moved with it' : 'Budget saved');
 }
+/* two taps to remove: the first asks, the second does it */
+function delBudget(btn) {
+  const cat = btn.dataset.v;
+  if (!btn.dataset.sure) { btn.dataset.sure = 1; const sp = calc(viewM).budget.find(b => b.cat === cat); btn.textContent = 'Tap again to remove' + (sp && sp.spent ? ' (' + inr(sp.spent) + ' spent stays, under Not in your budget)' : ''); return; }
+  queue({ action: 'delBudget', cat: cat }); done(); toast(cat + ' removed from the budget');
+}
+/* ---- the whole budget on one screen: rename, change limits, need/want, add, remove; totals update as you type ---- */
+let PL = null;
+function planBudget() {
+  if (PL && PL.dirty && Date.now() - PL.at < 3600000) { plDraw(); toast('Picked up where you left off'); return; }   // closed without saving: keep the edits
+  const c = calc(viewM);
+  PL = D.budget.map(b => ({ o: b.cat, cat: b.cat, kind: b.kind, limit: n0(b.limit), spent: (c.budget.find(x => x.cat === b.cat) || {}).spent || 0, gone: false }));
+  PL.free = Math.max(0, c.free); PL.at = Date.now(); plDraw();
+}
+function plDraw() {
+  const row = (r, i) => '<div class="pl-row' + (r.gone ? ' gone' : '') + '"><div style="flex:1;min-width:0"><input class="nm" value="' + esc(r.cat) + '" placeholder="Name" oninput="MD.plSet(' + i + ',\'cat\',this.value)" autocomplete="off"' + (r.gone ? ' disabled' : '') + '>' +
+    (r.spent ? '<span class="spent">' + inr(r.spent) + ' spent this month</span>' : '') + '</div>' +
+    '<button class="kd' + (r.kind === 'Need' ? ' need' : '') + '" onclick="MD.plKind(' + i + ')"' + (r.gone ? ' disabled' : '') + '>' + r.kind + '</button>' +
+    '<input class="lm" inputmode="decimal" value="' + (r.limit || '') + '" placeholder="0" oninput="MD.plSet(' + i + ',\'limit\',this.value)" autocomplete="off"' + (r.gone ? ' disabled' : '') + '>' +
+    '<button class="mx" onclick="MD.plDel(' + i + ')" aria-label="' + (r.gone ? 'Undo' : 'Remove') + '">' + ic(r.gone ? 'back' : 'close') + '</button></div>';
+  const grp = k => { const rs = PL.map((r, i) => [r, i]).filter(x => x[0].kind === k); return rs.length ? '<div class="sec"><span>' + (k === 'Need' ? 'Needs' : 'Wants') + '</span><span id="pl' + k + '"></span></div><div class="card tight">' + rs.map(x => row(x[0], x[1])).join('') + '</div>' : ''; };
+  sheet('<h2>Edit budget</h2><div class="pl-sum" id="plSum"></div>' + grp('Need') + grp('Want') +
+    '<div class="btns"><button class="btn" onclick="MD.plAdd()">Add a category</button><button class="btn" onclick="MD.plFit()">Fit to ' + inr(PL.free) + '</button></div>' +
+    '<div class="small mt">Tap a name to rename it; past entries move with it. Need/Want switches with a tap. × removes (tap again to undo).</div>' +
+    '<div class="sbtn"><button class="btn pri" id="plSave" onclick="MD.plSave()">Save budget</button></div>', 'plan');
+  plSum();
+}
+function plSum() {
+  const live = PL.filter(r => !r.gone), tot = live.reduce((a, r) => a + n0(r.limit), 0), d = PL.free - tot;
+  ['Need', 'Want'].forEach(k => { const e = $('pl' + k); if (e) e.textContent = inr(live.filter(r => r.kind === k).reduce((a, r) => a + n0(r.limit), 0)); });
+  const e = $('plSum'); if (!e) return;
+  e.innerHTML = '<div class="kv" style="padding:4px 0"><span>Limits</span><b>' + inr(tot) + ' <span class="small">of ' + inr(PL.free) + ' free</span></b></div>' + bar(PL.free ? tot / PL.free : 1, d < 0 ? 'var(--bad)' : '') +
+    '<div class="small" style="margin-top:6px">' + (d < 0 ? '<span class="bad">' + inr(-d) + ' more than you have free after EMIs and savings</span>' : d > 0 ? inr(d) + ' not given to any category yet' : 'Every rupee has a job') + '</div>';
+}
+function plDirty() { PL.dirty = true; PL.at = Date.now(); }
+function plSet(i, k, v) { plDirty(); PL[i][k] = k === 'limit' ? n0(v) : v; if (k === 'limit') plSum(); }
+function plKind(i) { plDirty(); PL[i].kind = PL[i].kind === 'Need' ? 'Want' : 'Need'; plKeep(); }
+function plDel(i) { plDirty(); if (!PL[i].o) PL.splice(i, 1); else PL[i].gone = !PL[i].gone; plKeep(); }
+function plAdd() { plDirty(); PL.push({ o: '', cat: '', kind: 'Want', limit: 0, spent: 0, gone: false }); plKeep(); setTimeout(() => { const n = document.querySelectorAll('.pl-row .nm'); const w = PL.filter(r => r.kind === 'Want').length; const all = [...n]; const el = all[all.length - 1]; if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); } }, 60); }
+/* scale every limit so they add up to what's free, rounded to ₹100 */
+function plFit() {
+  const live = PL.filter(r => !r.gone), tot = live.reduce((a, r) => a + n0(r.limit), 0); if (!tot || !PL.free) return;
+  plDirty(); const f = PL.free / tot; live.forEach(r => { r.limit = Math.floor(n0(r.limit) * f / 100) * 100; }); plKeep();
+}
+function plKeep() { const y = $('sheetBox').scrollTop; plDraw(); $('sheetBox').scrollTop = y; }
+function plSave() {
+  const live = PL.filter(r => !r.gone), names = live.map(r => r.cat.trim());
+  if (names.some(n => !n)) { toast('Every category needs a name', true); return; }
+  const dup = names.find((n, i) => names.findIndex(x => x.toLowerCase() === n.toLowerCase()) !== i); if (dup) { toast(dup + ' is there twice', true); return; }
+  let n = 0;
+  PL.forEach(r => {
+    const old = r.o && D.budget.find(b => b.cat === r.o), nm = r.cat.trim();
+    if (r.gone) { if (old) { queue({ action: 'delBudget', cat: r.o }); n++; } return; }
+    if (!old) { queue({ action: 'setBudget', cat: nm, limit: n0(r.limit), kind: r.kind }); n++; return; }
+    if (nm !== r.o || n0(r.limit) !== n0(old.limit) || r.kind !== old.kind) { const op = { action: 'setBudget', cat: r.o, limit: n0(r.limit), kind: r.kind }; if (nm !== r.o) op.rename = nm; queue(op); n++; }
+  });
+  PL = null; done(); toast(n ? 'Budget saved · ' + n + ' change' + (n === 1 ? '' : 's') : 'No changes');
+}
+/* ---- one number from Settings, opened from wherever it's used ---- */
+const SET_INFO = {
+  income: ['Take-home a month', '₹', 1, 'Used until you log this month\'s salary.'],
+  savingsTarget: ['Save each month', '%', 100, 'Share of income to move into savings.'],
+  wantsCap: ['Keep wants under', '%', 100, 'Share of income for wants: eating out, shopping, outings.'],
+  maxUtil: ['Use under this much of the card limit', '%', 100, 'Under 30% keeps your credit score healthy. The limit itself is on the card in Accounts.'],
+  maxEmi: ['Keep EMIs under', '%', 100, 'Share of income going to EMIs.'],
+  logTarget: ['Log on at least', '%', 100, 'Share of days in the month with at least one entry.'],
+  efMonths: ['Emergency fund', 'months', 1, 'Months of needs and EMIs to keep aside.']
+};
+function editSetting(k) {
+  const I = SET_INFO[k], v = n0(D.settings[k]) * I[2];
+  if ((D.version || '0') < '1.1.0') { toast('Update the sheet code to change this from the app', true); return; }
+  sheet('<h2>' + I[0] + '</h2><div class="amt" style="padding-top:6px">' + (I[1] === '₹' ? '<span>₹</span>' : '') + '<input id="sOne" inputmode="decimal" value="' + (v ? Math.round(v * 100) / 100 : '') + '" placeholder="0" autocomplete="off">' + (I[1] !== '₹' ? '<span style="margin-left:6px">' + I[1] + '</span>' : '') + '</div>' +
+    '<div class="small mt">' + I[3] + '</div><div class="sbtn"><button class="btn pri" data-v="' + k + '" onclick="MD.saveSetting(this.dataset.v)">Save</button></div>', 'set:' + k);
+  setTimeout(() => { const e = $('sOne'); if (e) { e.focus(); e.select(); } }, 260);
+}
+function saveSetting(k) {
+  const x = val('sOne'); if (x === '') { toast('Enter a number', true); return; }
+  const v = n0(x) / SET_INFO[k][2]; if (SET_INFO[k][1] === '%' && (v < 0 || v > 1)) { toast('Between 0 and 100', true); return; }
+  queue({ action: 'setSetting', key: k, value: v }); done(); toast('Saved');
+}
+function cardFirst() { const k = D.cards[0]; if (k) card(k.name); else toast('No card in the sheet yet'); }
+function goAct(f) { navStack.push({ p: tabNow, m: viewM, f: entF, y: $('main') ? $('main').scrollTop : 0 }); entF = f; show('activity'); }
 function loan(name) {
   const l = name ? loansNow().find(x => x.name === name) : null;
   const L = name ? D.loans.find(x => x.name === name) : {};
@@ -1507,7 +1612,7 @@ function loan(name) {
       '<div class="small">' + (l.leftNow ? l.leftNow + ' EMIs of ' + inr(l.emi) + ' left · last ' + mLabel(l.last) : 'Closed') + '</div>' +
       (n0(l.leftStart) ? bar(1 - l.leftNow / n0(l.leftStart)) : '') + '</div>' +
     (l.leftNow ? '<button class="btn pri" data-v="' + esc(l.name) + '" onclick="MD.payEmi(this.dataset.v)">' + (l.paidThis ? 'Log another EMI' : 'Mark this month\'s EMI paid') + '</button>' : '') +
-    '<div class="card tight">' + fold('Loan details', [L.rate != null ? (Math.round(L.rate * 1000) / 10) + '%' : 'rate missing', L.day ? 'EMI on the ' + L.day + nth(L.day) : 'EMI day missing'].join(' · '), fields, false) + '</div>' +
+    '<div class="card tight">' + fold('Loan details', [L.rate != null ? (Math.round(L.rate * 1000) / 10) + '%' : 'rate missing', L.day ? 'EMI on the ' + L.day + nth(L.day) : 'EMI day missing'].join(' · '), fields, true) + '</div>' +
     (missing ? '<div class="small" style="margin:2px 4px">Add the missing details for an exact balance.</div>' : ''), 'loan:' + name);
 }
 function saveLoan(name) {
@@ -1535,7 +1640,7 @@ function card(name) {
       '<div class="small">' + (k.limit ? pct(k.util) + ' of ' + inr(k.limit) + ' used' : 'Limit not set') + (k.dueIn != null && k.out > 0 ? ' · due in ' + k.dueIn + ' day' + (k.dueIn === 1 ? '' : 's') : '') + (k.old > 0 ? ' · <span class="bad">' + inr(k.old) + ' from earlier</span>' : '') + '</div>' +
       (k.limit ? bar(k.util, k.util > n0(D.settings.maxUtil) ? 'var(--bad)' : '') : '') + '</div>' +
     (k.out > 0 ? '<button class="btn pri" data-v="' + esc(name) + '" onclick="MD.payCard(this.dataset.v)">Pay the bill</button>' : '') +
-    '<div class="card tight">' + fold('Card details', blank ? 'Add the limit and what you owe' : 'Limit ' + inr(K.limit) + (K.dueDay ? ' · due on the ' + K.dueDay + nth(K.dueDay) : ''), fields, blank) + '</div>', 'card:' + name);
+    '<div class="card tight">' + fold('Card details', blank ? 'Add the limit and what you owe' : 'Limit ' + inr(K.limit) + (K.dueDay ? ' · due on the ' + K.dueDay + nth(K.dueDay) : ''), fields, true) + '</div>', 'card:' + name);
 }
 function saveCard(name) { queue({ action: 'setCard', name: name, fields: { limit: opt('cLim'), opening: opt('cOpen'), stmtDay: opt('cSt'), dueDay: opt('cDue') } }); done(); toast('Card saved'); }
 function payCard(name) { const cc = cardsNow().find(x => x.name === name); if ($('sheet').classList.contains('on')) closeSheet(true); add({ type: 'Card Payment', cat: name, amt: cc && cc.out > 0 ? String(Math.round(cc.out)) : '' }); }
@@ -1739,7 +1844,7 @@ function start() {
   if (h === 'add') add(); if (h === 'speak') voice();
   scheduleSync(200);
 }
-window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
+window.MD = { retryGem: () => { gem = null; LS.set('md_gem', null); toast('Gemini will be tried next time you speak'); }, voice, vgo, vtoggle, vnCancel, vnDone, nq: el => nextQuote(el), tab, go, back, medit, mdel, msave, delBudget, planBudget, plSet, plKind, plDel, plAdd, plFit, plSave, editSetting, saveSetting, cardFirst, goAct, month, add, edit, del, fset, famt, fsave, more, ef: f => { entF = f; render(); }, editBudget, saveBudget, loan, saveLoan, payEmi, card, saveCard, payCard, asset, saveAsset, snap,
   settings, saveSettings, saveConn, peek, setTheme, reloadApp, disconnect, sync, closeSheet, dismiss, forget, connect, rerender: () => render() };
 
 document.addEventListener('pointerdown', holdStart); document.addEventListener('pointermove', holdMove); document.addEventListener('pointerup', holdEnd); document.addEventListener('pointercancel', holdCancel);

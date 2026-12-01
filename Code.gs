@@ -12,7 +12,7 @@
  * After code changes: Deploy > Manage deployments > pencil on the active one > Version: New version.
  * (A brand new deployment gives a new URL, which the phone app would not know.)
  */
-const CODE_VERSION = '1.4.0';
+const CODE_VERSION = '1.5.0';
 
 const S = {
   tx: 'Transactions', budget: 'Budget', loans: 'Loans', card: 'Credit Card',
@@ -99,6 +99,7 @@ function apply_(op) {
     case 'deleteTxn': return deleteTxn_(op);
     case 'setAsset': return setAsset_(op);
     case 'setBudget': return setBudget_(op);
+    case 'delBudget': return delBudget_(op);
     case 'setLoan': return setLoan_(op);
     case 'setCard': return setCard_(op);
     case 'setSetting': return setSetting_(op);
@@ -149,6 +150,13 @@ function setAsset_(op) {
 function setBudget_(op) {
   const sh = sheet_(S.budget);
   let r = findRow_(sh, 1, FIRST, op.cat);
+  if (op.rename && op.rename !== op.cat) {
+    const r2 = findRow_(sh, 1, FIRST, op.rename);
+    if (r && r2) throw new Error(op.rename + ' is already a category');
+    if (r) { sh.getRange(r, 1).setValue(op.rename); renameCat_(op.cat, op.rename); }
+    else r = r2;                                   // already renamed (the phone retried)
+    op.cat = op.rename;
+  }
   if (!r) {
     r = Math.max(lastRowIn_(sh, 1, FIRST) + 1, FIRST);
     sh.getRange(FIRST, 4, 1, 4).copyTo(sh.getRange(r, 4, 1, 4));   // Spent, Left, % used, Status formulas
@@ -157,6 +165,21 @@ function setBudget_(op) {
   if (op.limit != null) sh.getRange(r, 3).setValue(round2_(op.limit));
   if (op.kind) sh.getRange(r, 2).setValue(op.kind);
   return { row: r };
+}
+/* past entries follow a renamed category, so this month's spending stays with it */
+function renameCat_(from, to) {
+  const sh = sheet_(S.tx), n = lastRow_(sh); if (n < 2) return;
+  const v = sh.getRange(2, 2, n - 1, 2).getValues(); let changed = 0;
+  v.forEach(x => { if (x[0] === 'Expense' && String(x[1]) === from) { x[1] = to; changed++; } });
+  if (changed) sh.getRange(2, 3, n - 1, 1).setValues(v.map(x => [x[1]]));
+}
+/* remove a category from the budget; past entries keep its name */
+function delBudget_(op) {
+  const sh = sheet_(S.budget), r = findRow_(sh, 1, FIRST, op.cat);
+  if (!r) return { gone: true };
+  if (lastRowIn_(sh, 1, FIRST) <= FIRST) sh.getRange(r, 1, 1, 3).clearContent();   // keep the formulas of the last row
+  else sh.deleteRow(r);
+  return { deleted: r };
 }
 function setLoan_(op) {
   const sh = sheet_(S.loans);
